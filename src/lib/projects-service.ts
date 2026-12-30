@@ -1,6 +1,13 @@
+import "server-only";
 import fs from "fs";
 import path from "path";
-import { Project, SocialLink } from "@/types";
+import { cacheLife, cacheTag } from "next/cache";
+import type { NeonQueryFunction } from "@neondatabase/serverless";
+import bundledSeedData from "@/data/projects-data.json";
+import { getDatabaseUrl, getSql, getStorageMode } from "@/lib/db";
+import { Project, ProjectChallenge, ProjectStat, SocialLink } from "@/types";
+
+export { getStorageMode, type StorageMode } from "@/lib/db";
 
 const DATA_PATH = path.join(process.cwd(), "src", "data", "projects-data.json");
 
@@ -9,20 +16,34 @@ interface DataStore {
   links: SocialLink[];
 }
 
-function readData(): DataStore {
+function getBundledSeedData(): DataStore {
+  const raw = bundledSeedData as unknown as DataStore;
+  return {
+    projects: Array.isArray(raw.projects) ? raw.projects : [],
+    links: Array.isArray(raw.links) ? raw.links : [],
+  };
+}
+
+function readLocalJson(): DataStore {
   try {
     if (!fs.existsSync(DATA_PATH)) {
-      return { projects: [], links: [] };
+      return getBundledSeedData();
     }
     const content = fs.readFileSync(DATA_PATH, "utf-8");
     return JSON.parse(content) as DataStore;
   } catch (error) {
     console.error("Error reading projects-data.json:", error);
-    return { projects: [], links: [] };
+    return getBundledSeedData();
   }
 }
 
-function writeData(data: DataStore): void {
+function writeLocalJson(data: DataStore): void {
+  if (process.env.VERCEL === "1") {
+    throw new Error(
+      "No se puede escribir en disco en Vercel. Conectá Neon Postgres desde Vercel Marketplace (DATABASE_URL) y redesplegá."
+    );
+  }
+
   try {
     const dir = path.dirname(DATA_PATH);
     if (!fs.existsSync(dir)) {
@@ -31,13 +52,288 @@ function writeData(data: DataStore): void {
     fs.writeFileSync(DATA_PATH, JSON.stringify(data, null, 2), "utf-8");
   } catch (error) {
     console.error("Error writing projects-data.json:", error);
-    throw new Error("No se pudo guardar la información de proyectos.");
+    throw new Error(
+      "No se pudo guardar la información en el archivo local. Para producción en Vercel, configurá Neon Postgres (DATABASE_URL)."
+    );
   }
 }
 
-export async function getAllProjects(): Promise<Project[]> {
-  const data = readData();
+function slugify(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-|-$)+/g, "");
+}
+
+function parseArray<T>(value: unknown): T[] {
+  if (Array.isArray(value)) return value as T[];
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? (parsed as T[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function mapRowToProject(row: Record<string, unknown>): Project {
+  const images = parseArray<string>(row.images);
+  const stats = parseArray<ProjectStat>(row.stats);
+
+  return {
+    id: String(row.id),
+    slug: String(row.slug),
+    title: String(row.title),
+    subtitle: String(row.subtitle ?? ""),
+    description: String(row.description ?? ""),
+    longDescription: String(row.long_description ?? ""),
+    category: (String(row.category ?? "Full Stack") as Project["category"]),
+    tags: parseArray<string>(row.tags),
+    technologies: parseArray<string>(row.technologies),
+    featured: Boolean(row.featured),
+    githubUrl: String(row.github_url ?? ""),
+    liveUrl: row.live_url ? String(row.live_url) : undefined,
+    role: String(row.role ?? ""),
+    timeline: String(row.timeline ?? "2026"),
+    architecture: parseArray<string>(row.architecture),
+    challenges: parseArray<ProjectChallenge>(row.challenges),
+    features: parseArray<string>(row.features),
+    image: String(row.image ?? "/projects/default.webp"),
+    images: images.length > 0 ? images : undefined,
+    stats: stats.length > 0 ? stats : undefined,
+    order: Number(row.sort_order ?? 0),
+  };
+}
+
+function mapRowToLink(row: Record<string, unknown>): SocialLink {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    url: String(row.url),
+    icon: (String(row.icon ?? "globe") as SocialLink["icon"]),
+    highlight: Boolean(row.highlight),
+  };
+}
+
+async function upsertProjectRow(
+  sql: NeonQueryFunction<false, false>,
+  project: Project
+): Promise<void> {
+  await sql`
+    INSERT INTO portfolio_projects (
+      id, slug, title, subtitle, description, long_description,
+      category, tags, technologies, featured, github_url, live_url,
+      role, timeline, architecture, challenges, features,
+      image, images, stats, sort_order, updated_at
+    ) VALUES (
+      ${project.id},
+      ${project.slug},
+      ${project.title},
+      ${project.subtitle ?? ""},
+      ${project.description ?? ""},
+      ${project.longDescription ?? ""},
+      ${project.category ?? "Full Stack"},
+      ${JSON.stringify(project.tags ?? [])}::jsonb,
+      ${JSON.stringify(project.technologies ?? [])}::jsonb,
+      ${Boolean(project.featured)},
+      ${project.githubUrl ?? ""},
+      ${project.liveUrl ?? null},
+      ${project.role ?? ""},
+      ${project.timeline ?? "2026"},
+      ${JSON.stringify(project.architecture ?? [])}::jsonb,
+      ${JSON.stringify(project.challenges ?? [])}::jsonb,
+      ${JSON.stringify(project.features ?? [])}::jsonb,
+      ${project.image ?? "/projects/default.webp"},
+      ${JSON.stringify(project.images ?? [])}::jsonb,
+      ${JSON.stringify(project.stats ?? [])}::jsonb,
+      ${Number(project.order ?? 0)},
+      NOW()
+    )
+    ON CONFLICT (id) DO UPDATE SET
+      slug = EXCLUDED.slug,
+      title = EXCLUDED.title,
+      subtitle = EXCLUDED.subtitle,
+      description = EXCLUDED.description,
+      long_description = EXCLUDED.long_description,
+      category = EXCLUDED.category,
+      tags = EXCLUDED.tags,
+      technologies = EXCLUDED.technologies,
+      featured = EXCLUDED.featured,
+      github_url = EXCLUDED.github_url,
+      live_url = EXCLUDED.live_url,
+      role = EXCLUDED.role,
+      timeline = EXCLUDED.timeline,
+      architecture = EXCLUDED.architecture,
+      challenges = EXCLUDED.challenges,
+      features = EXCLUDED.features,
+      image = EXCLUDED.image,
+      images = EXCLUDED.images,
+      stats = EXCLUDED.stats,
+      sort_order = EXCLUDED.sort_order,
+      updated_at = NOW()
+  `;
+}
+
+async function upsertLinkRow(
+  sql: NeonQueryFunction<false, false>,
+  link: SocialLink,
+  sortOrder: number
+): Promise<void> {
+  await sql`
+    INSERT INTO portfolio_links (
+      id, name, url, icon, highlight, sort_order, updated_at
+    ) VALUES (
+      ${link.id},
+      ${link.name},
+      ${link.url},
+      ${link.icon ?? "globe"},
+      ${Boolean(link.highlight)},
+      ${sortOrder},
+      NOW()
+    )
+    ON CONFLICT (id) DO UPDATE SET
+      name = EXCLUDED.name,
+      url = EXCLUDED.url,
+      icon = EXCLUDED.icon,
+      highlight = EXCLUDED.highlight,
+      updated_at = NOW()
+  `;
+}
+
+let initPromise: Promise<void> | null = null;
+
+async function ensureDatabaseReady(): Promise<void> {
+  if (!initPromise) {
+    initPromise = (async () => {
+      const sql = getSql();
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS portfolio_meta (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        )
+      `;
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS portfolio_projects (
+          id TEXT PRIMARY KEY,
+          slug TEXT UNIQUE NOT NULL,
+          title TEXT NOT NULL,
+          subtitle TEXT NOT NULL DEFAULT '',
+          description TEXT NOT NULL DEFAULT '',
+          long_description TEXT NOT NULL DEFAULT '',
+          category TEXT NOT NULL DEFAULT 'Full Stack',
+          tags JSONB NOT NULL DEFAULT '[]'::jsonb,
+          technologies JSONB NOT NULL DEFAULT '[]'::jsonb,
+          featured BOOLEAN NOT NULL DEFAULT false,
+          github_url TEXT NOT NULL DEFAULT '',
+          live_url TEXT,
+          role TEXT NOT NULL DEFAULT '',
+          timeline TEXT NOT NULL DEFAULT '2026',
+          architecture JSONB NOT NULL DEFAULT '[]'::jsonb,
+          challenges JSONB NOT NULL DEFAULT '[]'::jsonb,
+          features JSONB NOT NULL DEFAULT '[]'::jsonb,
+          image TEXT NOT NULL DEFAULT '/projects/default.webp',
+          images JSONB NOT NULL DEFAULT '[]'::jsonb,
+          stats JSONB NOT NULL DEFAULT '[]'::jsonb,
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `;
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS portfolio_links (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          url TEXT NOT NULL,
+          icon TEXT NOT NULL DEFAULT 'globe',
+          highlight BOOLEAN NOT NULL DEFAULT false,
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `;
+
+      const metaRows = await sql`
+        SELECT value FROM portfolio_meta WHERE key = 'seeded_v1' LIMIT 1
+      `;
+
+      if (metaRows.length === 0) {
+        const seedData = getBundledSeedData();
+        const projectCountRows = await sql`
+          SELECT COUNT(*)::int AS count FROM portfolio_projects
+        `;
+        const linkCountRows = await sql`
+          SELECT COUNT(*)::int AS count FROM portfolio_links
+        `;
+
+        if (Number(projectCountRows[0]?.count ?? 0) === 0) {
+          for (const project of seedData.projects) {
+            await upsertProjectRow(sql, project);
+          }
+        }
+
+        if (Number(linkCountRows[0]?.count ?? 0) === 0) {
+          for (let index = 0; index < seedData.links.length; index++) {
+            await upsertLinkRow(sql, seedData.links[index], index + 1);
+          }
+        }
+
+        await sql`
+          INSERT INTO portfolio_meta (key, value)
+          VALUES ('seeded_v1', 'true')
+          ON CONFLICT (key) DO NOTHING
+        `;
+      }
+    })().catch((error) => {
+      initPromise = null;
+      throw error;
+    });
+  }
+
+  return initPromise;
+}
+
+export async function getAllProjectsFresh(): Promise<Project[]> {
+  if (getDatabaseUrl()) {
+    await ensureDatabaseReady();
+    const sql = getSql();
+    const rows = await sql`
+      SELECT * FROM portfolio_projects
+      ORDER BY sort_order ASC, created_at ASC
+    `;
+    return rows.map((row) => mapRowToProject(row as Record<string, unknown>));
+  }
+
+  const data = readLocalJson();
   return [...data.projects].sort((a, b) => a.order - b.order);
+}
+
+export async function getAllLinksFresh(): Promise<SocialLink[]> {
+  if (getDatabaseUrl()) {
+    await ensureDatabaseReady();
+    const sql = getSql();
+    const rows = await sql`
+      SELECT * FROM portfolio_links
+      ORDER BY sort_order ASC, created_at ASC
+    `;
+    return rows.map((row) => mapRowToLink(row as Record<string, unknown>));
+  }
+
+  const data = readLocalJson();
+  return data.links || [];
+}
+
+export async function getAllProjects(): Promise<Project[]> {
+  "use cache";
+  cacheLife("hours");
+  cacheTag("projects");
+  return getAllProjectsFresh();
 }
 
 export async function getFeaturedProjects(): Promise<Project[]> {
@@ -46,62 +342,193 @@ export async function getFeaturedProjects(): Promise<Project[]> {
 }
 
 export async function getProjectBySlug(slug: string): Promise<Project | null> {
-  const projects = await getAllProjects();
-  return projects.find((p) => p.slug === slug) || null;
+  "use cache";
+  cacheLife("hours");
+  cacheTag("projects");
+  cacheTag(`project-${slug}`);
+
+  if (getDatabaseUrl()) {
+    await ensureDatabaseReady();
+    const sql = getSql();
+    const rows = await sql`
+      SELECT * FROM portfolio_projects
+      WHERE slug = ${slug}
+      LIMIT 1
+    `;
+    if (rows.length === 0) return null;
+    return mapRowToProject(rows[0] as Record<string, unknown>);
+  }
+
+  const data = readLocalJson();
+  return data.projects.find((p) => p.slug === slug) || null;
 }
 
 export async function getAllLinks(): Promise<SocialLink[]> {
-  const data = readData();
-  return data.links || [];
+  "use cache";
+  cacheLife("hours");
+  cacheTag("links");
+  return getAllLinksFresh();
 }
 
-export async function saveProject(project: Omit<Project, "id"> & { id?: string }): Promise<Project> {
-  const data = readData();
-  const id = project.id || `proj-${Date.now()}`;
-  const slug =
-    project.slug ||
-    project.title
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/(^-|-$)+/g, "");
+export async function saveProject(
+  project: Omit<Project, "id"> & { id?: string }
+): Promise<Project> {
+  const mode = getStorageMode();
+  if (mode === "readonly-fallback") {
+    throw new Error(
+      "No hay base de datos configurada en Vercel. Agregá Neon Postgres desde Vercel Marketplace (variable DATABASE_URL) y redesplegá para guardar cambios."
+    );
+  }
 
+  const id = project.id?.trim() || `proj-${Date.now()}`;
+  const baseSlug =
+    slugify(project.slug?.trim() || project.title) || `proyecto-${Date.now()}`;
+
+  const normalizedLiveUrl = project.liveUrl?.trim() || undefined;
+  const normalizedImages =
+    Array.isArray(project.images) && project.images.length > 0
+      ? project.images.filter(Boolean)
+      : undefined;
+
+  if (mode === "neon") {
+    await ensureDatabaseReady();
+    const sql = getSql();
+
+    const conflictingRows = await sql`
+      SELECT id FROM portfolio_projects
+      WHERE slug = ${baseSlug} AND id <> ${id}
+      LIMIT 1
+    `;
+
+    const finalSlug =
+      conflictingRows.length > 0
+        ? `${baseSlug}-${Date.now().toString(36).slice(-4)}`
+        : baseSlug;
+
+    let order = project.order;
+    if (typeof order !== "number" || Number.isNaN(order)) {
+      const countRows = await sql`
+        SELECT COALESCE(MAX(sort_order), 0)::int AS max_order FROM portfolio_projects
+      `;
+      order = Number(countRows[0]?.max_order ?? 0) + 1;
+    }
+
+    const fullProject: Project = {
+      ...project,
+      id,
+      slug: finalSlug,
+      subtitle: project.subtitle ?? "",
+      description: project.description ?? "",
+      longDescription: project.longDescription ?? "",
+      category: project.category ?? "Full Stack",
+      tags: Array.isArray(project.tags) ? project.tags : [],
+      technologies: Array.isArray(project.technologies) ? project.technologies : [],
+      featured: Boolean(project.featured),
+      githubUrl: project.githubUrl ?? "",
+      liveUrl: normalizedLiveUrl,
+      role: project.role ?? "",
+      timeline: project.timeline ?? "2026",
+      architecture: Array.isArray(project.architecture) ? project.architecture : [],
+      challenges: Array.isArray(project.challenges) ? project.challenges : [],
+      features: Array.isArray(project.features) ? project.features : [],
+      image: project.image || normalizedImages?.[0] || "/projects/default.webp",
+      images: normalizedImages,
+      stats: project.stats,
+      order,
+    };
+
+    await upsertProjectRow(sql, fullProject);
+    return fullProject;
+  }
+
+  // Local JSON fallback for development without DATABASE_URL
+  const data = readLocalJson();
   const fullProject: Project = {
     ...project,
     id,
-    slug,
-    order: project.order ?? data.projects.length + 1
+    slug: baseSlug,
+    liveUrl: normalizedLiveUrl,
+    images: normalizedImages,
+    image: project.image || normalizedImages?.[0] || "/projects/default.webp",
+    order: project.order ?? data.projects.length + 1,
   };
 
-  const existingIndex = data.projects.findIndex((p) => p.id === id || p.slug === slug);
+  const existingIndex = data.projects.findIndex(
+    (p) => p.id === id || p.slug === baseSlug
+  );
   if (existingIndex >= 0) {
     data.projects[existingIndex] = fullProject;
   } else {
     data.projects.push(fullProject);
   }
 
-  writeData(data);
+  writeLocalJson(data);
   return fullProject;
 }
 
-export async function deleteProject(id: string): Promise<boolean> {
-  const data = readData();
-  const initialLength = data.projects.length;
-  data.projects = data.projects.filter((p) => p.id !== id);
-  if (data.projects.length !== initialLength) {
-    writeData(data);
-    return true;
+export async function deleteProject(
+  id: string
+): Promise<{ deleted: boolean; slug?: string }> {
+  const mode = getStorageMode();
+  if (mode === "readonly-fallback") {
+    throw new Error(
+      "No hay base de datos configurada en Vercel. Agregá Neon Postgres desde Vercel Marketplace (variable DATABASE_URL) y redesplegá para eliminar proyectos."
+    );
   }
-  return false;
+
+  if (mode === "neon") {
+    await ensureDatabaseReady();
+    const sql = getSql();
+    const rows = await sql`
+      DELETE FROM portfolio_projects
+      WHERE id = ${id}
+      RETURNING slug
+    `;
+    if (rows.length === 0) {
+      return { deleted: false };
+    }
+    return { deleted: true, slug: String(rows[0].slug) };
+  }
+
+  const data = readLocalJson();
+  const target = data.projects.find((p) => p.id === id);
+  if (!target) {
+    return { deleted: false };
+  }
+  data.projects = data.projects.filter((p) => p.id !== id);
+  writeLocalJson(data);
+  return { deleted: true, slug: target.slug };
 }
 
-export async function saveLink(link: Omit<SocialLink, "id"> & { id?: string }): Promise<SocialLink> {
-  const data = readData();
-  const id = link.id || `link-${Date.now()}`;
+export async function saveLink(
+  link: Omit<SocialLink, "id"> & { id?: string }
+): Promise<SocialLink> {
+  const mode = getStorageMode();
+  if (mode === "readonly-fallback") {
+    throw new Error(
+      "No hay base de datos configurada en Vercel. Agregá Neon Postgres desde Vercel Marketplace (variable DATABASE_URL) y redesplegá para guardar enlaces."
+    );
+  }
+
+  const id = link.id?.trim() || `link-${Date.now()}`;
   const fullLink: SocialLink = {
     ...link,
-    id
+    id,
+    highlight: Boolean(link.highlight),
   };
 
+  if (mode === "neon") {
+    await ensureDatabaseReady();
+    const sql = getSql();
+    const maxRows = await sql`
+      SELECT COALESCE(MAX(sort_order), 0)::int AS max_order FROM portfolio_links
+    `;
+    const nextOrder = Number(maxRows[0]?.max_order ?? 0) + 1;
+    await upsertLinkRow(sql, fullLink, nextOrder);
+    return fullLink;
+  }
+
+  const data = readLocalJson();
   const existingIndex = data.links.findIndex((l) => l.id === id);
   if (existingIndex >= 0) {
     data.links[existingIndex] = fullLink;
@@ -109,16 +536,34 @@ export async function saveLink(link: Omit<SocialLink, "id"> & { id?: string }): 
     data.links.push(fullLink);
   }
 
-  writeData(data);
+  writeLocalJson(data);
   return fullLink;
 }
 
 export async function deleteLink(id: string): Promise<boolean> {
-  const data = readData();
+  const mode = getStorageMode();
+  if (mode === "readonly-fallback") {
+    throw new Error(
+      "No hay base de datos configurada en Vercel. Agregá Neon Postgres desde Vercel Marketplace (variable DATABASE_URL) y redesplegá para eliminar enlaces."
+    );
+  }
+
+  if (mode === "neon") {
+    await ensureDatabaseReady();
+    const sql = getSql();
+    const rows = await sql`
+      DELETE FROM portfolio_links
+      WHERE id = ${id}
+      RETURNING id
+    `;
+    return rows.length > 0;
+  }
+
+  const data = readLocalJson();
   const initialLength = data.links.length;
   data.links = data.links.filter((l) => l.id !== id);
   if (data.links.length !== initialLength) {
-    writeData(data);
+    writeLocalJson(data);
     return true;
   }
   return false;

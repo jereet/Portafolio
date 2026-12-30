@@ -1,3 +1,5 @@
+export type StorageMode = "neon" | "local-json" | "readonly-fallback";
+
 export interface ProjectChallenge {
   title: string;
   solution: string;

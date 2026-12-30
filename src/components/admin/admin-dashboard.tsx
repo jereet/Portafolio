@@ -1,64 +1,98 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { useClerk } from "@clerk/nextjs";
-import { 
-  Project, 
-  SocialLink, 
-  ProjectChallenge, 
-  ProjectStat 
-} from "@/types";
-import { 
-  adminSaveProject, 
-  adminDeleteProject, 
-  adminSaveLink, 
-  adminDeleteLink
+import { Project, SocialLink, StorageMode } from "@/types";
+import {
+  adminSaveProject,
+  adminDeleteProject,
+  adminSaveLink,
+  adminDeleteLink,
 } from "@/app/admin/actions";
-import { 
-  Plus, 
-  Trash2, 
-  Edit3, 
-  ExternalLink, 
-  CheckCircle2, 
-  AlertCircle, 
-  LogOut, 
-  FolderKanban, 
-  Link2, 
-  Save, 
-  X, 
+import {
+  Plus,
+  Trash2,
+  Edit3,
+  ExternalLink,
+  CheckCircle2,
+  AlertCircle,
+  AlertTriangle,
+  LogOut,
+  FolderKanban,
+  Save,
+  X,
   Sparkles,
-  ArrowRight,
-  Database
+  Database,
+  Loader2,
 } from "lucide-react";
 
 interface AdminDashboardProps {
   initialProjects: Project[];
   initialLinks: SocialLink[];
+  storageMode: StorageMode;
 }
 
-export function AdminDashboard({ initialProjects, initialLinks }: AdminDashboardProps) {
-  const [activeTab, setActiveTab] = useState<"projects" | "links" | "docs">("projects");
+function parseCommaList(input: string): string[] {
+  return input
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+export function AdminDashboard({
+  initialProjects,
+  initialLinks,
+  storageMode,
+}: AdminDashboardProps) {
+  const router = useRouter();
+  const [activeTab, setActiveTab] = useState<"projects" | "links" | "docs">(
+    "projects"
+  );
   const [projects, setProjects] = useState<Project[]>(initialProjects);
   const [links, setLinks] = useState<SocialLink[]>(initialLinks);
 
-  const [message, setMessage] = useState<{ text: string; type: "success" | "error" } | null>(null);
+  const [message, setMessage] = useState<{
+    text: string;
+    type: "success" | "error";
+  } | null>(null);
   const { signOut } = useClerk();
 
   // Editing Project Modal State
-  const [editingProject, setEditingProject] = useState<Partial<Project> | null>(null);
+  const [editingProject, setEditingProject] = useState<Partial<Project> | null>(
+    null
+  );
+  const [tagsInput, setTagsInput] = useState("");
+  const [technologiesInput, setTechnologiesInput] = useState("");
+  const [imagesInput, setImagesInput] = useState("");
   const [isProjectModalOpen, setIsProjectModalOpen] = useState(false);
+  const [isSavingProject, setIsSavingProject] = useState(false);
+  const [projectModalError, setProjectModalError] = useState<string | null>(
+    null
+  );
+  const [deletingProjectId, setDeletingProjectId] = useState<string | null>(
+    null
+  );
 
   // Editing Link Modal State
-  const [editingLink, setEditingLink] = useState<Partial<SocialLink> | null>(null);
+  const [editingLink, setEditingLink] = useState<Partial<SocialLink> | null>(
+    null
+  );
   const [isLinkModalOpen, setIsLinkModalOpen] = useState(false);
+  const [isSavingLink, setIsSavingLink] = useState(false);
+  const [linkModalError, setLinkModalError] = useState<string | null>(null);
+  const [deletingLinkId, setDeletingLinkId] = useState<string | null>(null);
 
   const showToast = (text: string, type: "success" | "error") => {
     setMessage({ text, type });
-    setTimeout(() => setMessage(null), 4000);
+    setTimeout(() => {
+      setMessage((current) => (current?.text === text ? null : current));
+    }, 5000);
   };
 
   // Open Create Project
   const handleOpenCreateProject = () => {
+    setProjectModalError(null);
     setEditingProject({
       title: "",
       subtitle: "",
@@ -71,78 +105,133 @@ export function AdminDashboard({ initialProjects, initialLinks }: AdminDashboard
       featured: true,
       githubUrl: "",
       liveUrl: "",
-      role: "Full Stack Engineer",
-      timeline: "2024",
+      role: "Desarrollador Full Stack",
+      timeline: "2026",
       architecture: [
         "Arquitectura modular desacoplada.",
-        "Manejo de estado reactivo y Server Actions."
+        "Manejo de estado reactivo y Server Actions.",
       ],
       challenges: [
         {
-          title: "Optimización de concurrencia y latencia",
-          solution: "Implementación de caching y compresión de carga útil."
-        }
+          title: "Desafío técnico principal",
+          solution: "Solución implementada.",
+        },
       ],
       features: [
         "Interfaz adaptativa y accesible.",
-        "Validación de datos de entrada."
+        "Validación de datos de entrada.",
       ],
       image: "/projects/default.webp",
-      order: projects.length + 1
+      images: [],
+      order: projects.length + 1,
     });
+    setTagsInput("");
+    setTechnologiesInput("");
+    setImagesInput("");
     setIsProjectModalOpen(true);
   };
 
   // Open Edit Project
   const handleOpenEditProject = (p: Project) => {
+    setProjectModalError(null);
     setEditingProject({ ...p });
+    setTagsInput((p.tags ?? []).join(", "));
+    setTechnologiesInput((p.technologies ?? []).join(", "));
+    setImagesInput((p.images ?? []).join(", "));
     setIsProjectModalOpen(true);
   };
 
   // Save Project
   const handleSaveProjectSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingProject || !editingProject.title) return;
+    if (!editingProject || !editingProject.title?.trim() || isSavingProject) {
+      return;
+    }
 
-    const res = await adminSaveProject(editingProject as any);
-    if (res.success && res.project) {
-      setProjects((prev) => {
-        const idx = prev.findIndex((p) => p.id === res.project!.id);
-        if (idx >= 0) {
-          const updated = [...prev];
-          updated[idx] = res.project!;
-          return updated;
-        }
-        return [...prev, res.project!];
-      });
-      setIsProjectModalOpen(false);
-      showToast("¡Proyecto guardado exitosamente!", "success");
-    } else {
-      showToast(res.error || "Error al guardar el proyecto", "error");
+    setIsSavingProject(true);
+    setProjectModalError(null);
+
+    try {
+      const parsedImages = parseCommaList(imagesInput);
+      const payload = {
+        ...editingProject,
+        title: editingProject.title.trim(),
+        tags: parseCommaList(tagsInput),
+        technologies: parseCommaList(technologiesInput),
+        images: parsedImages.length > 0 ? parsedImages : undefined,
+        image:
+          parsedImages[0] || editingProject.image || "/projects/default.webp",
+      };
+
+      const res = await adminSaveProject(payload as Omit<Project, "id"> & { id?: string });
+      if (res.success && res.project) {
+        setProjects((prev) => {
+          const idx = prev.findIndex((p) => p.id === res.project!.id);
+          const next =
+            idx >= 0
+              ? prev.map((item, i) => (i === idx ? res.project! : item))
+              : [...prev, res.project!];
+          return [...next].sort((a, b) => a.order - b.order);
+        });
+        setIsProjectModalOpen(false);
+        showToast("¡Proyecto guardado exitosamente!", "success");
+        router.refresh();
+      } else {
+        const errText = res.error || "Error al guardar el proyecto.";
+        setProjectModalError(errText);
+        showToast(errText, "error");
+      }
+    } catch (error) {
+      const errText =
+        error instanceof Error
+          ? error.message
+          : "Error inesperado al guardar el proyecto.";
+      setProjectModalError(errText);
+      showToast(errText, "error");
+    } finally {
+      setIsSavingProject(false);
     }
   };
 
   // Delete Project
   const handleDeleteProject = async (id: string, title: string) => {
-    if (!confirm(`¿Estás seguro de que deseas eliminar el proyecto "${title}"?`)) {
+    if (deletingProjectId) return;
+    if (
+      !confirm(`¿Estás seguro de que deseas eliminar el proyecto "${title}"?`)
+    ) {
       return;
     }
-    const res = await adminDeleteProject(id);
-    if (res.success) {
-      setProjects((prev) => prev.filter((p) => p.id !== id));
-      showToast("Proyecto eliminado.", "success");
-    } else {
-      showToast(res.error || "No se pudo eliminar el proyecto.", "error");
+
+    setDeletingProjectId(id);
+    try {
+      const res = await adminDeleteProject(id);
+      if (res.success) {
+        setProjects((prev) => prev.filter((p) => p.id !== id));
+        showToast("Proyecto eliminado correctamente.", "success");
+        router.refresh();
+      } else {
+        showToast(res.error || "No se pudo eliminar el proyecto.", "error");
+      }
+    } catch (error) {
+      showToast(
+        error instanceof Error
+          ? error.message
+          : "Error inesperado al eliminar el proyecto.",
+        "error"
+      );
+    } finally {
+      setDeletingProjectId(null);
     }
   };
 
   // Open Create Link
   const handleOpenCreateLink = () => {
+    setLinkModalError(null);
     setEditingLink({
       name: "",
       url: "",
       icon: "globe",
-      highlight: false
+      highlight: false,
     });
     setIsLinkModalOpen(true);
   };
@@ -150,37 +239,93 @@ export function AdminDashboard({ initialProjects, initialLinks }: AdminDashboard
   // Save Link
   const handleSaveLinkSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingLink || !editingLink.name || !editingLink.url) return;
+    if (!editingLink || !editingLink.name?.trim() || !editingLink.url?.trim() || isSavingLink) {
+      return;
+    }
 
-    const res = await adminSaveLink(editingLink as any);
-    if (res.success && res.link) {
-      setLinks((prev) => {
-        const idx = prev.findIndex((l) => l.id === res.link!.id);
-        if (idx >= 0) {
-          const updated = [...prev];
-          updated[idx] = res.link!;
-          return updated;
-        }
-        return [...prev, res.link!];
-      });
-      setIsLinkModalOpen(false);
-      showToast("Enlace guardado exitosamente.", "success");
-    } else {
-      showToast(res.error || "Error al guardar enlace.", "error");
+    setIsSavingLink(true);
+    setLinkModalError(null);
+
+    try {
+      const res = await adminSaveLink({
+        ...editingLink,
+        name: editingLink.name.trim(),
+        url: editingLink.url.trim(),
+      } as Omit<SocialLink, "id"> & { id?: string });
+
+      if (res.success && res.link) {
+        setLinks((prev) => {
+          const idx = prev.findIndex((l) => l.id === res.link!.id);
+          if (idx >= 0) {
+            const updated = [...prev];
+            updated[idx] = res.link!;
+            return updated;
+          }
+          return [...prev, res.link!];
+        });
+        setIsLinkModalOpen(false);
+        showToast("Enlace guardado exitosamente.", "success");
+        router.refresh();
+      } else {
+        const errText = res.error || "Error al guardar enlace.";
+        setLinkModalError(errText);
+        showToast(errText, "error");
+      }
+    } catch (error) {
+      const errText =
+        error instanceof Error
+          ? error.message
+          : "Error inesperado al guardar enlace.";
+      setLinkModalError(errText);
+      showToast(errText, "error");
+    } finally {
+      setIsSavingLink(false);
     }
   };
 
   // Delete Link
   const handleDeleteLink = async (id: string, name: string) => {
+    if (deletingLinkId) return;
     if (!confirm(`¿Eliminar enlace "${name}"?`)) return;
-    const res = await adminDeleteLink(id);
-    if (res.success) {
-      setLinks((prev) => prev.filter((l) => l.id !== id));
-      showToast("Enlace eliminado.", "success");
-    } else {
-      showToast(res.error || "Error al eliminar enlace.", "error");
+
+    setDeletingLinkId(id);
+    try {
+      const res = await adminDeleteLink(id);
+      if (res.success) {
+        setLinks((prev) => prev.filter((l) => l.id !== id));
+        showToast("Enlace eliminado.", "success");
+        router.refresh();
+      } else {
+        showToast(res.error || "Error al eliminar enlace.", "error");
+      }
+    } catch (error) {
+      showToast(
+        error instanceof Error
+          ? error.message
+          : "Error inesperado al eliminar enlace.",
+        "error"
+      );
+    } finally {
+      setDeletingLinkId(null);
     }
   };
+
+  const storageBadge =
+    storageMode === "neon"
+      ? {
+          label: "Neon Postgres",
+          className:
+            "bg-emerald-500/20 text-emerald-300 border-emerald-500/30",
+        }
+      : storageMode === "local-json"
+        ? {
+            label: "JSON Local",
+            className: "bg-sky-500/20 text-sky-300 border-sky-500/30",
+          }
+        : {
+            label: "Sin DB conectada",
+            className: "bg-amber-500/20 text-amber-300 border-amber-500/30",
+          };
 
   return (
     <div className="min-h-screen pt-28 pb-24">
@@ -192,10 +337,12 @@ export function AdminDashboard({ initialProjects, initialLinks }: AdminDashboard
               <FolderKanban className="h-5 w-5" />
             </div>
             <div>
-              <h1 className="text-xl font-bold text-white flex items-center gap-2">
+              <h1 className="text-xl font-bold text-white flex flex-wrap items-center gap-2">
                 <span>Admin Studio</span>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                  Activo
+                <span
+                  className={`text-[10px] font-mono px-2 py-0.5 rounded border ${storageBadge.className}`}
+                >
+                  {storageBadge.label}
                 </span>
               </h1>
               <p className="text-xs text-zinc-400 font-mono">
@@ -215,13 +362,30 @@ export function AdminDashboard({ initialProjects, initialLinks }: AdminDashboard
           </div>
         </div>
 
-        {/* Global Toast */}
+        {/* Warning banner when deployed on Vercel without DATABASE_URL */}
+        {storageMode === "readonly-fallback" && (
+          <div className="p-4 rounded-2xl border border-amber-500/40 bg-amber-950/30 text-amber-200 text-xs sm:text-sm flex items-start gap-3">
+            <AlertTriangle className="h-5 w-5 text-amber-400 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <div className="font-semibold text-amber-100">
+                Falta conectar Neon Postgres en Vercel
+              </div>
+              <p className="text-xs text-amber-200/80 leading-relaxed">
+                El sistema de archivos en Vercel es de solo lectura, por lo que no se pueden guardar cambios sin una base de datos. Entrá a tu proyecto en Vercel →{" "}
+                <strong>Storage → Marketplace → Neon</strong>, creá una base gratuita conectada a este proyecto y hacé un <strong>Redeploy</strong>. Las tablas y tus proyectos actuales se cargarán automáticamente.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Fixed Global Toast (always visible over modals & scroll) */}
         {message && (
           <div
-            className={`p-4 rounded-xl border text-xs sm:text-sm flex items-center gap-2.5 transition-all ${
+            role="status"
+            className={`fixed bottom-6 right-6 z-[60] max-w-md p-4 rounded-xl border text-xs sm:text-sm flex items-center gap-2.5 shadow-2xl backdrop-blur-xl transition-all ${
               message.type === "success"
-                ? "bg-emerald-950/50 border-emerald-500/50 text-emerald-300"
-                : "bg-red-950/50 border-red-500/50 text-red-300"
+                ? "bg-emerald-950/90 border-emerald-500/60 text-emerald-200"
+                : "bg-red-950/90 border-red-500/60 text-red-200"
             }`}
           >
             {message.type === "success" ? (
@@ -229,13 +393,20 @@ export function AdminDashboard({ initialProjects, initialLinks }: AdminDashboard
             ) : (
               <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
             )}
-            <span>{message.text}</span>
+            <span className="flex-1">{message.text}</span>
+            <button
+              onClick={() => setMessage(null)}
+              className="p-0.5 rounded hover:bg-white/10 text-current opacity-70 hover:opacity-100"
+              aria-label="Cerrar notificación"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
 
         {/* Tabs Bar */}
-        <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3">
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/80 pb-3">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => setActiveTab("projects")}
               className={`px-4 py-2 rounded-xl text-xs font-semibold font-mono transition-all ${
@@ -264,7 +435,7 @@ export function AdminDashboard({ initialProjects, initialLinks }: AdminDashboard
                   : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900"
               }`}
             >
-              Arquitectura & Prisma
+              Base de Datos
             </button>
           </div>
 
@@ -292,73 +463,101 @@ export function AdminDashboard({ initialProjects, initialLinks }: AdminDashboard
         {/* Tab Content: Projects */}
         {activeTab === "projects" && (
           <div className="space-y-4">
-            <div className="grid grid-cols-1 gap-4">
-              {projects.map((p) => (
-                <div
-                  key={p.id}
-                  className="p-5 rounded-2xl border border-zinc-800/80 bg-zinc-950/60 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 hover:border-zinc-700 transition-all"
-                >
-                  <div className="space-y-1.5 min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-mono font-semibold px-2.5 py-0.5 rounded-full bg-emerald-950/40 border border-emerald-500/30 text-emerald-300">
-                        {p.category}
-                      </span>
-                      <span className="text-xs font-mono text-zinc-500">Orden: #{p.order}</span>
-                      {p.featured && (
-                        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-900 text-zinc-300 border border-zinc-800">
-                          Destacado
-                        </span>
-                      )}
-                    </div>
+            {projects.length === 0 ? (
+              <div className="p-10 rounded-2xl border border-zinc-800/80 bg-zinc-950/60 text-center space-y-2">
+                <p className="text-sm text-zinc-300 font-medium">
+                  No hay proyectos cargados todavía.
+                </p>
+                <p className="text-xs text-zinc-500">
+                  Hacé clic en &ldquo;Nuevo Proyecto&rdquo; para agregar el primero.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4">
+                {projects.map((p) => {
+                  const isDeleting = deletingProjectId === p.id;
+                  return (
+                    <div
+                      key={p.id}
+                      className="p-5 rounded-2xl border border-zinc-800/80 bg-zinc-950/60 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 hover:border-zinc-700 transition-all"
+                    >
+                      <div className="space-y-1.5 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-mono font-semibold px-2.5 py-0.5 rounded-full bg-emerald-950/40 border border-emerald-500/30 text-emerald-300">
+                            {p.category}
+                          </span>
+                          <span className="text-xs font-mono text-zinc-500">
+                            Orden: #{p.order}
+                          </span>
+                          <span className="text-xs font-mono text-zinc-500">
+                            {p.timeline}
+                          </span>
+                          {p.featured && (
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-900 text-zinc-300 border border-zinc-800">
+                              Destacado
+                            </span>
+                          )}
+                        </div>
 
-                    <h3 className="text-lg font-bold text-white flex items-center gap-2">
-                      <span>{p.title}</span>
-                      <span className="text-xs text-zinc-500 font-normal">/ {p.slug}</span>
-                    </h3>
+                        <h3 className="text-lg font-bold text-white flex flex-wrap items-center gap-2">
+                          <span>{p.title}</span>
+                          <span className="text-xs text-zinc-500 font-normal">
+                            / {p.slug}
+                          </span>
+                        </h3>
 
-                    <p className="text-xs text-zinc-400 line-clamp-2 max-w-3xl">
-                      {p.description}
-                    </p>
+                        <p className="text-xs text-zinc-400 line-clamp-2 max-w-3xl">
+                          {p.description}
+                        </p>
 
-                    <div className="flex flex-wrap gap-1 pt-1">
-                      {p.tags.map((t) => (
-                        <span
-                          key={t}
-                          className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-900 text-zinc-400 border border-zinc-800"
+                        <div className="flex flex-wrap gap-1 pt-1">
+                          {p.tags.map((t) => (
+                            <span
+                              key={t}
+                              className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-900 text-zinc-400 border border-zinc-800"
+                            >
+                              {t}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0 self-end md:self-center">
+                        <button
+                          onClick={() => handleOpenEditProject(p)}
+                          disabled={isDeleting}
+                          className="p-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-white transition-colors disabled:opacity-50"
+                          title="Editar Proyecto"
                         >
-                          {t}
-                        </span>
-                      ))}
+                          <Edit3 className="h-4 w-4" />
+                        </button>
+                        <a
+                          href={`/projects/${p.slug}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="p-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-emerald-400 transition-colors"
+                          title="Previsualizar Página"
+                        >
+                          <ExternalLink className="h-4 w-4" />
+                        </a>
+                        <button
+                          onClick={() => handleDeleteProject(p.id, p.title)}
+                          disabled={isDeleting}
+                          className="p-2 rounded-xl bg-zinc-900 hover:bg-red-950/60 border border-zinc-800 hover:border-red-500/40 text-zinc-400 hover:text-red-300 transition-colors disabled:opacity-50"
+                          title="Eliminar Proyecto"
+                        >
+                          {isDeleting ? (
+                            <Loader2 className="h-4 w-4 animate-spin text-red-400" />
+                          ) : (
+                            <Trash2 className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
                     </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0 self-end md:self-center">
-                    <button
-                      onClick={() => handleOpenEditProject(p)}
-                      className="p-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-white transition-colors"
-                      title="Editar Proyecto"
-                    >
-                      <Edit3 className="h-4 w-4" />
-                    </button>
-                    <a
-                      href={`/projects/${p.slug}`}
-                      target="_blank"
-                      className="p-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-emerald-400 transition-colors"
-                      title="Previsualizar Página"
-                    >
-                      <ExternalLink className="h-4 w-4" />
-                    </a>
-                    <button
-                      onClick={() => handleDeleteProject(p.id, p.title)}
-                      className="p-2 rounded-xl bg-zinc-900 hover:bg-red-950/60 border border-zinc-800 hover:border-red-500/40 text-zinc-400 hover:text-red-300 transition-colors"
-                      title="Eliminar Proyecto"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 
@@ -366,85 +565,108 @@ export function AdminDashboard({ initialProjects, initialLinks }: AdminDashboard
         {activeTab === "links" && (
           <div className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {links.map((link) => (
-                <div
-                  key={link.id}
-                  className="p-5 rounded-2xl border border-zinc-800/80 bg-zinc-950/60 flex items-center justify-between gap-4"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-white text-sm">{link.name}</span>
-                      {link.highlight && (
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
-                          Destacado
+              {links.map((link) => {
+                const isDeleting = deletingLinkId === link.id;
+                return (
+                  <div
+                    key={link.id}
+                    className="p-5 rounded-2xl border border-zinc-800/80 bg-zinc-950/60 flex items-center justify-between gap-4"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-white text-sm">
+                          {link.name}
                         </span>
-                      )}
+                        {link.highlight && (
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
+                            Destacado
+                          </span>
+                        )}
+                      </div>
+                      <a
+                        href={link.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-xs text-zinc-400 hover:text-emerald-400 truncate block mt-0.5"
+                      >
+                        {link.url}
+                      </a>
+                      <div className="text-[10px] font-mono text-zinc-500 mt-1 uppercase">
+                        Icono: {link.icon}
+                      </div>
                     </div>
-                    <a
-                      href={link.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-xs text-zinc-400 hover:text-emerald-400 truncate block mt-0.5"
-                    >
-                      {link.url}
-                    </a>
-                    <div className="text-[10px] font-mono text-zinc-500 mt-1 uppercase">
-                      Icono: {link.icon}
-                    </div>
-                  </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      onClick={() => {
-                        setEditingLink({ ...link });
-                        setIsLinkModalOpen(true);
-                      }}
-                      className="p-2 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white"
-                      title="Editar"
-                    >
-                      <Edit3 className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      onClick={() => handleDeleteLink(link.id, link.name)}
-                      className="p-2 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-red-400"
-                      title="Eliminar"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        onClick={() => {
+                          setLinkModalError(null);
+                          setEditingLink({ ...link });
+                          setIsLinkModalOpen(true);
+                        }}
+                        disabled={isDeleting}
+                        className="p-2 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white disabled:opacity-50"
+                        title="Editar"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        onClick={() => handleDeleteLink(link.id, link.name)}
+                        disabled={isDeleting}
+                        className="p-2 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-red-400 disabled:opacity-50"
+                        title="Eliminar"
+                      >
+                        {isDeleting ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-red-400" />
+                        ) : (
+                          <Trash2 className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
 
-        {/* Tab Content: Docs / Prisma Architecture */}
+        {/* Tab Content: Database & Neon Status */}
         {activeTab === "docs" && (
           <div className="p-6 rounded-2xl border border-zinc-800/80 bg-zinc-950/60 space-y-6">
-            <div className="flex items-center gap-3">
-              <Database className="h-5 w-5 text-emerald-400" />
-              <h2 className="text-lg font-bold text-white">
-                Persistencia & Configuración de Base de Datos
-              </h2>
+            <div className="flex items-center justify-between flex-wrap gap-3">
+              <div className="flex items-center gap-3">
+                <Database className="h-5 w-5 text-emerald-400" />
+                <h2 className="text-lg font-bold text-white">
+                  Persistencia con Neon Postgres
+                </h2>
+              </div>
+              <span
+                className={`text-xs font-mono px-3 py-1 rounded-full border ${storageBadge.className}`}
+              >
+                Estado actual: {storageBadge.label}
+              </span>
             </div>
 
             <div className="space-y-4 text-xs sm:text-sm text-zinc-300 leading-relaxed">
               <p>
-                Este portfolio implementa una arquitectura híbrida con alta tolerancia a fallos:
+                El portafolio usa <strong>Neon Serverless Postgres</strong> en producción (Vercel) y crea/carga automáticamente las tablas <code className="text-emerald-400">portfolio_projects</code> y <code className="text-emerald-400">portfolio_links</code> la primera vez que se conecta.
               </p>
               <ul className="list-disc pl-5 space-y-2 text-zinc-400">
                 <li>
-                  <strong>Modo Out-of-the-Box (Local):</strong> Almacenamiento atómico en <code className="text-emerald-400">src/data/projects-data.json</code> con operaciones thread-safe y Server Actions revalidadas al instante. No requiere Docker ni bases de datos externas para funcionar de inmediato.
+                  <strong>Producción (Vercel + Neon):</strong> Al detectar <code className="text-emerald-400">DATABASE_URL</code>, todas las lecturas y escrituras del admin persisten en Neon Postgres e invalidan el caché de Next.js al instante.
                 </li>
                 <li>
-                  <strong>Modo PostgreSQL + Prisma:</strong> El esquema listo en <code className="text-emerald-400">prisma/schema.prisma</code> incluye los modelos <code className="text-zinc-200">Project</code>, <code className="text-zinc-200">SocialLink</code> y <code className="text-zinc-200">ContactMessage</code>.
+                  <strong>Desarrollo Local:</strong> Si no definís un <code className="text-emerald-400">DATABASE_URL</code> de Neon en <code className="text-zinc-200">.env.local</code>, utiliza automáticamente el archivo local <code className="text-zinc-200">src/data/projects-data.json</code>.
                 </li>
               </ul>
 
-              <div className="p-4 rounded-xl bg-zinc-900/90 border border-zinc-800 font-mono text-xs text-emerald-300 space-y-1">
-                <div className="text-zinc-500">// Para conectar una base de datos PostgreSQL de producción:</div>
-                <div>1. Define DATABASE_URL=&quot;postgresql://...&quot; en .env.local</div>
-                <div>2. Ejecuta: pnpm prisma db push</div>
+              <div className="p-4 rounded-xl bg-zinc-900/90 border border-zinc-800 font-mono text-xs text-emerald-300 space-y-1.5">
+                <div className="text-zinc-500">
+                  // Cómo activar Neon Postgres en Vercel (gratis, 1 minuto):
+                </div>
+                <div>1. En Vercel Dashboard → tu proyecto → pestaña Storage</div>
+                <div>2. Create Database → Marketplace → Neon (Serverless Postgres)</div>
+                <div>3. Conectarlo a Production (inyecta DATABASE_URL automáticamente)</div>
+                <div>4. Hacer Redeploy del último deployment</div>
               </div>
             </div>
           </div>
@@ -457,35 +679,63 @@ export function AdminDashboard({ initialProjects, initialLinks }: AdminDashboard
               <div className="flex items-center justify-between border-b border-zinc-800 pb-4">
                 <h2 className="text-xl font-bold text-white flex items-center gap-2">
                   <Sparkles className="h-5 w-5 text-emerald-400" />
-                  <span>{editingProject.id ? "Editar Proyecto" : "Nuevo Proyecto"}</span>
+                  <span>
+                    {editingProject.id ? "Editar Proyecto" : "Nuevo Proyecto"}
+                  </span>
                 </h2>
                 <button
+                  type="button"
                   onClick={() => setIsProjectModalOpen(false)}
-                  className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-900"
+                  disabled={isSavingProject}
+                  className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-900 disabled:opacity-50"
                 >
                   <X className="h-5 w-5" />
                 </button>
               </div>
 
-              <form onSubmit={handleSaveProjectSubmit} className="space-y-4 text-xs">
+              {projectModalError && (
+                <div className="p-3.5 rounded-xl bg-red-950/60 border border-red-500/50 text-red-200 text-xs flex items-start gap-2.5">
+                  <AlertCircle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
+                  <span>{projectModalError}</span>
+                </div>
+              )}
+
+              <form
+                onSubmit={handleSaveProjectSubmit}
+                className="space-y-4 text-xs"
+              >
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1">
-                    <label className="font-mono text-zinc-300">Título del Proyecto *</label>
+                    <label className="font-mono text-zinc-300">
+                      Título del Proyecto *
+                    </label>
                     <input
                       type="text"
                       required
                       value={editingProject.title || ""}
-                      onChange={(e) => setEditingProject({ ...editingProject, title: e.target.value })}
+                      onChange={(e) =>
+                        setEditingProject({
+                          ...editingProject,
+                          title: e.target.value,
+                        })
+                      }
                       className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
                     />
                   </div>
 
                   <div className="space-y-1">
-                    <label className="font-mono text-zinc-300">Subtítulo / Rol breve</label>
+                    <label className="font-mono text-zinc-300">
+                      Subtítulo / Rol breve
+                    </label>
                     <input
                       type="text"
                       value={editingProject.subtitle || ""}
-                      onChange={(e) => setEditingProject({ ...editingProject, subtitle: e.target.value })}
+                      onChange={(e) =>
+                        setEditingProject({
+                          ...editingProject,
+                          subtitle: e.target.value,
+                        })
+                      }
                       placeholder="Ej: Juego de Mesa Digital Multijugador"
                       className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
                     />
@@ -497,7 +747,12 @@ export function AdminDashboard({ initialProjects, initialLinks }: AdminDashboard
                     <label className="font-mono text-zinc-300">Categoría</label>
                     <select
                       value={editingProject.category || "Full Stack"}
-                      onChange={(e) => setEditingProject({ ...editingProject, category: e.target.value as any })}
+                      onChange={(e) =>
+                        setEditingProject({
+                          ...editingProject,
+                          category: e.target.value as Project["category"],
+                        })
+                      }
                       className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
                     >
                       <option value="Full Stack">Full Stack</option>
@@ -509,65 +764,107 @@ export function AdminDashboard({ initialProjects, initialLinks }: AdminDashboard
                   </div>
 
                   <div className="space-y-1">
-                    <label className="font-mono text-zinc-300">Timeline / Año</label>
+                    <label className="font-mono text-zinc-300">
+                      Timeline / Año
+                    </label>
                     <input
                       type="text"
-                      value={editingProject.timeline || "2024"}
-                      onChange={(e) => setEditingProject({ ...editingProject, timeline: e.target.value })}
+                      value={editingProject.timeline || "2026"}
+                      onChange={(e) =>
+                        setEditingProject({
+                          ...editingProject,
+                          timeline: e.target.value,
+                        })
+                      }
                       className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
                     />
                   </div>
 
                   <div className="space-y-1">
-                    <label className="font-mono text-zinc-300">Orden en grilla</label>
+                    <label className="font-mono text-zinc-300">
+                      Orden en grilla
+                    </label>
                     <input
                       type="number"
                       value={editingProject.order ?? 1}
-                      onChange={(e) => setEditingProject({ ...editingProject, order: Number(e.target.value) })}
+                      onChange={(e) =>
+                        setEditingProject({
+                          ...editingProject,
+                          order: Number(e.target.value),
+                        })
+                      }
                       className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
                     />
                   </div>
                 </div>
 
                 <div className="space-y-1">
-                  <label className="font-mono text-zinc-300">Descripción Corta (Tarjeta)</label>
+                  <label className="font-mono text-zinc-300">
+                    Descripción Corta (Tarjeta)
+                  </label>
                   <textarea
                     rows={2}
                     value={editingProject.description || ""}
-                    onChange={(e) => setEditingProject({ ...editingProject, description: e.target.value })}
+                    onChange={(e) =>
+                      setEditingProject({
+                        ...editingProject,
+                        description: e.target.value,
+                      })
+                    }
                     className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500 resize-none"
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label className="font-mono text-zinc-300">Descripción Detallada (Página de Detalle)</label>
+                  <label className="font-mono text-zinc-300">
+                    Descripción Detallada (Página de Detalle)
+                  </label>
                   <textarea
                     rows={4}
                     value={editingProject.longDescription || ""}
-                    onChange={(e) => setEditingProject({ ...editingProject, longDescription: e.target.value })}
+                    onChange={(e) =>
+                      setEditingProject({
+                        ...editingProject,
+                        longDescription: e.target.value,
+                      })
+                    }
                     className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500 resize-none"
                   />
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1">
-                    <label className="font-mono text-zinc-300">URL del Repositorio de GitHub *</label>
+                    <label className="font-mono text-zinc-300">
+                      URL del Repositorio de GitHub *
+                    </label>
                     <input
                       type="url"
                       required
                       value={editingProject.githubUrl || ""}
-                      onChange={(e) => setEditingProject({ ...editingProject, githubUrl: e.target.value })}
+                      onChange={(e) =>
+                        setEditingProject({
+                          ...editingProject,
+                          githubUrl: e.target.value,
+                        })
+                      }
                       placeholder="https://github.com/jereet/..."
                       className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
                     />
                   </div>
 
                   <div className="space-y-1">
-                    <label className="font-mono text-zinc-300">URL de Demo en Vivo (Opcional)</label>
+                    <label className="font-mono text-zinc-300">
+                      URL de Demo en Vivo (Opcional)
+                    </label>
                     <input
-                      type="url"
+                      type="text"
                       value={editingProject.liveUrl || ""}
-                      onChange={(e) => setEditingProject({ ...editingProject, liveUrl: e.target.value })}
+                      onChange={(e) =>
+                        setEditingProject({
+                          ...editingProject,
+                          liveUrl: e.target.value,
+                        })
+                      }
                       placeholder="https://..."
                       className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
                     />
@@ -575,48 +872,39 @@ export function AdminDashboard({ initialProjects, initialLinks }: AdminDashboard
                 </div>
 
                 <div className="space-y-1">
-                  <label className="font-mono text-zinc-300">Tags (Separados por coma)</label>
+                  <label className="font-mono text-zinc-300">
+                    Tags (Separados por coma)
+                  </label>
                   <input
                     type="text"
-                    value={editingProject.tags?.join(", ") || ""}
-                    onChange={(e) =>
-                      setEditingProject({
-                        ...editingProject,
-                        tags: e.target.value.split(",").map((t) => t.trim()).filter(Boolean)
-                      })
-                    }
+                    value={tagsInput}
+                    onChange={(e) => setTagsInput(e.target.value)}
                     placeholder="React, TypeScript, Tailwind, WebSockets"
                     className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label className="font-mono text-zinc-300">Tecnologías Detalladas (Separadas por coma)</label>
+                  <label className="font-mono text-zinc-300">
+                    Tecnologías Detalladas (Separadas por coma)
+                  </label>
                   <input
                     type="text"
-                    value={editingProject.technologies?.join(", ") || ""}
-                    onChange={(e) =>
-                      setEditingProject({
-                        ...editingProject,
-                        technologies: e.target.value.split(",").map((t) => t.trim()).filter(Boolean)
-                      })
-                    }
+                    value={technologiesInput}
+                    onChange={(e) => setTechnologiesInput(e.target.value)}
                     placeholder="React 19, TypeScript, Next.js, Framer Motion"
                     className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label className="font-mono text-zinc-300">Capturas de Pantalla (Rutas o URLs separadas por coma)</label>
+                  <label className="font-mono text-zinc-300">
+                    Capturas de Pantalla (Rutas o URLs separadas por coma)
+                  </label>
                   <input
                     type="text"
-                    value={editingProject.images?.join(", ") || ""}
-                    onChange={(e) =>
-                      setEditingProject({
-                        ...editingProject,
-                        images: e.target.value.split(",").map((s) => s.trim()).filter(Boolean)
-                      })
-                    }
+                    value={imagesInput}
+                    onChange={(e) => setImagesInput(e.target.value)}
                     placeholder="/projects/screenshot1.webp, /projects/screenshot2.webp"
                     className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
                   />
@@ -630,10 +918,18 @@ export function AdminDashboard({ initialProjects, initialLinks }: AdminDashboard
                     type="checkbox"
                     id="featured"
                     checked={editingProject.featured || false}
-                    onChange={(e) => setEditingProject({ ...editingProject, featured: e.target.checked })}
+                    onChange={(e) =>
+                      setEditingProject({
+                        ...editingProject,
+                        featured: e.target.checked,
+                      })
+                    }
                     className="rounded bg-zinc-900 border-zinc-800 text-emerald-500 focus:ring-emerald-500"
                   />
-                  <label htmlFor="featured" className="font-mono text-zinc-300 cursor-pointer">
+                  <label
+                    htmlFor="featured"
+                    className="font-mono text-zinc-300 cursor-pointer"
+                  >
                     Destacar en la página de inicio
                   </label>
                 </div>
@@ -642,16 +938,27 @@ export function AdminDashboard({ initialProjects, initialLinks }: AdminDashboard
                   <button
                     type="button"
                     onClick={() => setIsProjectModalOpen(false)}
-                    className="px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-300 font-medium"
+                    disabled={isSavingProject}
+                    className="px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-300 font-medium disabled:opacity-50"
                   >
                     Cancelar
                   </button>
                   <button
                     type="submit"
-                    className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold shadow-md shadow-emerald-500/20"
+                    disabled={isSavingProject}
+                    className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold shadow-md shadow-emerald-500/20 disabled:opacity-60"
                   >
-                    <Save className="h-4 w-4" />
-                    <span>Guardar Proyecto</span>
+                    {isSavingProject ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Guardando...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Save className="h-4 w-4" />
+                        <span>Guardar Proyecto</span>
+                      </>
+                    )}
                   </button>
                 </div>
               </form>
@@ -668,43 +975,67 @@ export function AdminDashboard({ initialProjects, initialLinks }: AdminDashboard
                   {editingLink.id ? "Editar Enlace" : "Nuevo Enlace"}
                 </h3>
                 <button
+                  type="button"
                   onClick={() => setIsLinkModalOpen(false)}
-                  className="p-1 rounded-lg text-zinc-400 hover:text-white"
+                  disabled={isSavingLink}
+                  className="p-1 rounded-lg text-zinc-400 hover:text-white disabled:opacity-50"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
 
+              {linkModalError && (
+                <div className="p-3 rounded-xl bg-red-950/60 border border-red-500/50 text-red-200 text-xs flex items-start gap-2">
+                  <AlertCircle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
+                  <span>{linkModalError}</span>
+                </div>
+              )}
+
               <form onSubmit={handleSaveLinkSubmit} className="space-y-3 text-xs">
                 <div className="space-y-1">
-                  <label className="font-mono text-zinc-300">Nombre del Enlace *</label>
+                  <label className="font-mono text-zinc-300">
+                    Nombre del Enlace *
+                  </label>
                   <input
                     type="text"
                     required
                     value={editingLink.name || ""}
-                    onChange={(e) => setEditingLink({ ...editingLink, name: e.target.value })}
+                    onChange={(e) =>
+                      setEditingLink({ ...editingLink, name: e.target.value })
+                    }
                     placeholder="Ej: Twitter / X, Artículos, Kaggle"
                     className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label className="font-mono text-zinc-300">URL de Destino *</label>
+                  <label className="font-mono text-zinc-300">
+                    URL de Destino *
+                  </label>
                   <input
-                    type="url"
+                    type="text"
                     required
                     value={editingLink.url || ""}
-                    onChange={(e) => setEditingLink({ ...editingLink, url: e.target.value })}
-                    placeholder="https://..."
+                    onChange={(e) =>
+                      setEditingLink({ ...editingLink, url: e.target.value })
+                    }
+                    placeholder="https://... o mailto:... o /cv/..."
                     className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label className="font-mono text-zinc-300">Tipo de Icono</label>
+                  <label className="font-mono text-zinc-300">
+                    Tipo de Icono
+                  </label>
                   <select
                     value={editingLink.icon || "globe"}
-                    onChange={(e) => setEditingLink({ ...editingLink, icon: e.target.value as any })}
+                    onChange={(e) =>
+                      setEditingLink({
+                        ...editingLink,
+                        icon: e.target.value as SocialLink["icon"],
+                      })
+                    }
                     className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
                   >
                     <option value="globe">Globe (Web general)</option>
@@ -721,10 +1052,18 @@ export function AdminDashboard({ initialProjects, initialLinks }: AdminDashboard
                     type="checkbox"
                     id="highlightLink"
                     checked={editingLink.highlight || false}
-                    onChange={(e) => setEditingLink({ ...editingLink, highlight: e.target.checked })}
+                    onChange={(e) =>
+                      setEditingLink({
+                        ...editingLink,
+                        highlight: e.target.checked,
+                      })
+                    }
                     className="rounded bg-zinc-900 border-zinc-800 text-emerald-500 focus:ring-emerald-500"
                   />
-                  <label htmlFor="highlightLink" className="font-mono text-zinc-300 cursor-pointer">
+                  <label
+                    htmlFor="highlightLink"
+                    className="font-mono text-zinc-300 cursor-pointer"
+                  >
                     Destacar en la barra social
                   </label>
                 </div>
@@ -733,15 +1072,24 @@ export function AdminDashboard({ initialProjects, initialLinks }: AdminDashboard
                   <button
                     type="button"
                     onClick={() => setIsLinkModalOpen(false)}
-                    className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-300"
+                    disabled={isSavingLink}
+                    className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-300 disabled:opacity-50"
                   >
                     Cancelar
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold"
+                    disabled={isSavingLink}
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold disabled:opacity-60"
                   >
-                    Guardar
+                    {isSavingLink ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>Guardando...</span>
+                      </>
+                    ) : (
+                      <span>Guardar</span>
+                    )}
                   </button>
                 </div>
               </form>
