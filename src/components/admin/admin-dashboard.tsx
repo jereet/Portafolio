@@ -652,7 +652,7 @@ export function AdminDashboard({
               </p>
               <ul className="list-disc pl-5 space-y-2 text-zinc-400">
                 <li>
-                  <strong>Producción (Vercel + Neon):</strong> Al detectar <code className="text-emerald-400">DATABASE_URL</code>, todas las lecturas y escrituras del admin persisten en Neon Postgres e invalidan el caché de Next.js al instante.
+                  <strong>Producción (Vercel + Neon):</strong> Al detectar <code className="text-emerald-400">PORTAFOLIO_DATABASE_URL</code> o <code className="text-emerald-400">DATABASE_URL</code>, todas las lecturas y escrituras del admin persisten en Neon Postgres e invalidan el caché de Next.js al instante.
                 </li>
                 <li>
                   <strong>Desarrollo Local:</strong> Si no definís un <code className="text-emerald-400">DATABASE_URL</code> de Neon en <code className="text-zinc-200">.env.local</code>, utiliza automáticamente el archivo local <code className="text-zinc-200">src/data/projects-data.json</code>.
