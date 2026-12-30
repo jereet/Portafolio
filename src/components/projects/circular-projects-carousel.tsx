@@ -240,10 +240,12 @@ export function CircularProjectsCarousel({
     const images =
       project.images && project.images.length > 0
         ? project.images
-        : [project.image || "/projects/default.webp"];
+        : project.image && project.image !== "/projects/default.webp"
+          ? [project.image]
+          : [];
 
     const currentImgIdx =
-      (activeImageIndexes[project.id] ?? 0) % images.length;
+      images.length > 0 ? (activeImageIndexes[project.id] ?? 0) % images.length : 0;
 
     return (
       <div

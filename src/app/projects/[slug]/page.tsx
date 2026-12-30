@@ -52,6 +52,12 @@ export default async function ProjectDetailPage({ params }: ProjectPageProps) {
   }
 
   const nextProjects = allProjects.filter((p) => p.slug !== project.slug).slice(0, 2);
+  const galleryImages =
+    project.images && project.images.length > 0
+      ? project.images
+      : project.image && project.image !== "/projects/default.webp"
+        ? [project.image]
+        : [];
 
   return (
     <div className="min-h-screen pt-28 pb-20">
@@ -123,6 +129,42 @@ export default async function ProjectDetailPage({ params }: ProjectPageProps) {
             )}
           </div>
         </header>
+
+        {/* Project Screenshots Gallery */}
+        {galleryImages.length > 0 && (
+          <section className="my-12 space-y-4">
+            <div className="space-y-1">
+              <div className="text-xs font-mono text-emerald-400 uppercase tracking-wider font-semibold">
+                Capturas
+              </div>
+              <h2 className="text-2xl font-bold text-white">
+                Vista Previa de la Aplicación
+              </h2>
+            </div>
+
+            <div
+              className={`grid gap-4 ${
+                galleryImages.length === 1
+                  ? "grid-cols-1"
+                  : "grid-cols-1 md:grid-cols-2"
+              }`}
+            >
+              {galleryImages.map((src, idx) => (
+                <div
+                  key={`${src}-${idx}`}
+                  className="relative aspect-[16/10] w-full overflow-hidden rounded-2xl border border-zinc-800/80 bg-zinc-950"
+                >
+                  <img
+                    src={src}
+                    alt={`Captura ${idx + 1} de ${project.title}`}
+                    loading="lazy"
+                    className="h-full w-full object-contain"
+                  />
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Technical Challenges & Solutions */}
         <section className="my-14 space-y-6">

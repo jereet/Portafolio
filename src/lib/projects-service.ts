@@ -5,6 +5,7 @@ import { cacheLife, cacheTag } from "next/cache";
 import type { NeonQueryFunction } from "@neondatabase/serverless";
 import bundledSeedData from "@/data/projects-data.json";
 import { getDatabaseUrl, getSql, getStorageMode } from "@/lib/db";
+import { cleanupOrphanedImages } from "@/lib/images-service";
 import { Project, ProjectChallenge, ProjectStat, SocialLink } from "@/types";
 
 export { getStorageMode, type StorageMode } from "@/lib/db";
@@ -394,6 +395,18 @@ export async function saveProject(
     await ensureDatabaseReady();
     const sql = getSql();
 
+    const previousRows = await sql`
+      SELECT image, images FROM portfolio_projects
+      WHERE id = ${id}
+      LIMIT 1
+    `;
+    const previousUrls: string[] = [];
+    if (previousRows.length > 0) {
+      const prevRow = previousRows[0] as Record<string, unknown>;
+      if (prevRow.image) previousUrls.push(String(prevRow.image));
+      previousUrls.push(...parseArray<string>(prevRow.images));
+    }
+
     const conflictingRows = await sql`
       SELECT id FROM portfolio_projects
       WHERE slug = ${baseSlug} AND id <> ${id}
@@ -438,6 +451,17 @@ export async function saveProject(
     };
 
     await upsertProjectRow(sql, fullProject);
+
+    if (previousUrls.length > 0) {
+      const allProjects = await getAllProjectsFresh();
+      const referencedUrls = new Set<string>();
+      for (const item of allProjects) {
+        if (item.image) referencedUrls.add(item.image);
+        for (const imgUrl of item.images ?? []) referencedUrls.add(imgUrl);
+      }
+      await cleanupOrphanedImages(previousUrls, referencedUrls);
+    }
+
     return fullProject;
   }
 
@@ -482,12 +506,28 @@ export async function deleteProject(
     const rows = await sql`
       DELETE FROM portfolio_projects
       WHERE id = ${id}
-      RETURNING slug
+      RETURNING slug, image, images
     `;
     if (rows.length === 0) {
       return { deleted: false };
     }
-    return { deleted: true, slug: String(rows[0].slug) };
+
+    const deletedRow = rows[0] as Record<string, unknown>;
+    const candidateUrls: string[] = [];
+    if (deletedRow.image) candidateUrls.push(String(deletedRow.image));
+    candidateUrls.push(...parseArray<string>(deletedRow.images));
+
+    if (candidateUrls.length > 0) {
+      const remainingProjects = await getAllProjectsFresh();
+      const referencedUrls = new Set<string>();
+      for (const item of remainingProjects) {
+        if (item.image) referencedUrls.add(item.image);
+        for (const imgUrl of item.images ?? []) referencedUrls.add(imgUrl);
+      }
+      await cleanupOrphanedImages(candidateUrls, referencedUrls);
+    }
+
+    return { deleted: true, slug: String(deletedRow.slug) };
   }
 
   const data = readLocalJson();

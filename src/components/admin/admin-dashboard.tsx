@@ -10,6 +10,7 @@ import {
   adminSaveLink,
   adminDeleteLink,
 } from "@/app/admin/actions";
+import { ProjectImagesUploader } from "@/components/admin/project-images-uploader";
 import {
   Plus,
   Trash2,
@@ -64,7 +65,8 @@ export function AdminDashboard({
   );
   const [tagsInput, setTagsInput] = useState("");
   const [technologiesInput, setTechnologiesInput] = useState("");
-  const [imagesInput, setImagesInput] = useState("");
+  const [editingImages, setEditingImages] = useState<string[]>([]);
+  const [sessionUploadedUrls, setSessionUploadedUrls] = useState<string[]>([]);
   const [isProjectModalOpen, setIsProjectModalOpen] = useState(false);
   const [isSavingProject, setIsSavingProject] = useState(false);
   const [projectModalError, setProjectModalError] = useState<string | null>(
@@ -90,9 +92,29 @@ export function AdminDashboard({
     }, 5000);
   };
 
+  const cleanupSessionUploads = (urlsToDelete: string[]) => {
+    for (const url of urlsToDelete) {
+      if (!url.startsWith("/api/images/")) continue;
+      const id = url.slice("/api/images/".length).split(/[?#]/)[0];
+      if (!id) continue;
+      void fetch(`/api/admin/images?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      }).catch(() => {});
+    }
+  };
+
+  const handleCloseProjectModal = () => {
+    if (sessionUploadedUrls.length > 0) {
+      cleanupSessionUploads(sessionUploadedUrls);
+      setSessionUploadedUrls([]);
+    }
+    setIsProjectModalOpen(false);
+  };
+
   // Open Create Project
   const handleOpenCreateProject = () => {
     setProjectModalError(null);
+    setSessionUploadedUrls([]);
     setEditingProject({
       title: "",
       subtitle: "",
@@ -127,17 +149,24 @@ export function AdminDashboard({
     });
     setTagsInput("");
     setTechnologiesInput("");
-    setImagesInput("");
+    setEditingImages([]);
     setIsProjectModalOpen(true);
   };
 
   // Open Edit Project
   const handleOpenEditProject = (p: Project) => {
     setProjectModalError(null);
+    setSessionUploadedUrls([]);
     setEditingProject({ ...p });
     setTagsInput((p.tags ?? []).join(", "));
     setTechnologiesInput((p.technologies ?? []).join(", "));
-    setImagesInput((p.images ?? []).join(", "));
+    const initialGallery =
+      p.images && p.images.length > 0
+        ? p.images
+        : p.image && p.image !== "/projects/default.webp"
+          ? [p.image]
+          : [];
+    setEditingImages(initialGallery);
     setIsProjectModalOpen(true);
   };
 
@@ -152,19 +181,27 @@ export function AdminDashboard({
     setProjectModalError(null);
 
     try {
-      const parsedImages = parseCommaList(imagesInput);
+      const cleanedImages = editingImages.map((u) => u.trim()).filter(Boolean);
       const payload = {
         ...editingProject,
         title: editingProject.title.trim(),
         tags: parseCommaList(tagsInput),
         technologies: parseCommaList(technologiesInput),
-        images: parsedImages.length > 0 ? parsedImages : undefined,
-        image:
-          parsedImages[0] || editingProject.image || "/projects/default.webp",
+        images: cleanedImages.length > 0 ? cleanedImages : undefined,
+        image: cleanedImages[0] || "/projects/default.webp",
       };
 
       const res = await adminSaveProject(payload as Omit<Project, "id"> & { id?: string });
       if (res.success && res.project) {
+        // Delete any images uploaded during this modal session that were removed before saving
+        const unusedSessionUploads = sessionUploadedUrls.filter(
+          (url) => !cleanedImages.includes(url)
+        );
+        if (unusedSessionUploads.length > 0) {
+          cleanupSessionUploads(unusedSessionUploads);
+        }
+        setSessionUploadedUrls([]);
+
         setProjects((prev) => {
           const idx = prev.findIndex((p) => p.id === res.project!.id);
           const next =
@@ -648,7 +685,7 @@ export function AdminDashboard({
 
             <div className="space-y-4 text-xs sm:text-sm text-zinc-300 leading-relaxed">
               <p>
-                El portafolio usa <strong>Neon Serverless Postgres</strong> en producción (Vercel) y crea/carga automáticamente las tablas <code className="text-emerald-400">portfolio_projects</code> y <code className="text-emerald-400">portfolio_links</code> la primera vez que se conecta.
+                El portafolio usa <strong>Neon Serverless Postgres</strong> en producción (Vercel) y crea/carga automáticamente las tablas <code className="text-emerald-400">portfolio_projects</code>, <code className="text-emerald-400">portfolio_links</code> y <code className="text-emerald-400">portfolio_images</code> (para las capturas subidas).
               </p>
               <ul className="list-disc pl-5 space-y-2 text-zinc-400">
                 <li>
@@ -685,7 +722,7 @@ export function AdminDashboard({
                 </h2>
                 <button
                   type="button"
-                  onClick={() => setIsProjectModalOpen(false)}
+                  onClick={handleCloseProjectModal}
                   disabled={isSavingProject}
                   className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-900 disabled:opacity-50"
                 >
@@ -897,21 +934,14 @@ export function AdminDashboard({
                   />
                 </div>
 
-                <div className="space-y-1">
-                  <label className="font-mono text-zinc-300">
-                    Capturas de Pantalla (Rutas o URLs separadas por coma)
-                  </label>
-                  <input
-                    type="text"
-                    value={imagesInput}
-                    onChange={(e) => setImagesInput(e.target.value)}
-                    placeholder="/projects/screenshot1.webp, /projects/screenshot2.webp"
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
-                  />
-                  <p className="text-[10px] text-zinc-500 font-mono">
-                    Estas imágenes se mostrarán con dots interactivos en la cola circular de proyectos.
-                  </p>
-                </div>
+                <ProjectImagesUploader
+                  images={editingImages}
+                  onChange={setEditingImages}
+                  onUploadedNewImage={(url) =>
+                    setSessionUploadedUrls((prev) => [...prev, url])
+                  }
+                  disabled={isSavingProject}
+                />
 
                 <div className="flex items-center gap-2 pt-2">
                   <input
@@ -937,7 +967,7 @@ export function AdminDashboard({
                 <div className="flex justify-end gap-3 pt-4 border-t border-zinc-800">
                   <button
                     type="button"
-                    onClick={() => setIsProjectModalOpen(false)}
+                    onClick={handleCloseProjectModal}
                     disabled={isSavingProject}
                     className="px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-300 font-medium disabled:opacity-50"
                   >
