@@ -18,9 +18,8 @@ import {
   Building2,
   Phone
 } from "lucide-react";
-import { experiences } from "@/data/experience";
 import { additionalEducation } from "@/data/tech-stack";
-import { getAllLinks } from "@/lib/projects-service";
+import { getAllExperiences, getAllLinks } from "@/lib/projects-service";
 import { resolveCvUrl } from "@/lib/cv";
 
 export const metadata: Metadata = {
@@ -29,7 +28,10 @@ export const metadata: Metadata = {
 };
 
 export default async function AboutPage() {
-  const links = await getAllLinks();
+  const [links, experiences] = await Promise.all([
+    getAllLinks(),
+    getAllExperiences(),
+  ]);
   const cvUrl = resolveCvUrl(links);
 
   return (

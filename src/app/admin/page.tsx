@@ -2,6 +2,7 @@ import { Metadata } from "next";
 import {
   getAllProjectsFresh,
   getAllLinksFresh,
+  getAllExperiencesFresh,
   getStorageMode,
 } from "@/lib/projects-service";
 import { AdminDashboard } from "@/components/admin/admin-dashboard";
@@ -11,7 +12,7 @@ import { isAdmin } from "@/lib/admin-auth";
 export const metadata: Metadata = {
   title: "Admin Studio — Jeremías | Portfolio Management",
   description:
-    "Panel de administración y gestión dinámica de proyectos y enlaces del portafolio.",
+    "Panel de administración y gestión dinámica de proyectos, experiencia y enlaces del portafolio.",
   robots: {
     index: false,
     follow: false,
@@ -25,9 +26,10 @@ export default async function AdminPage() {
     return <AccessDenied />;
   }
 
-  const [projects, links] = await Promise.all([
+  const [projects, links, experiences] = await Promise.all([
     getAllProjectsFresh(),
     getAllLinksFresh(),
+    getAllExperiencesFresh(),
   ]);
   const storageMode = getStorageMode();
 
@@ -35,6 +37,7 @@ export default async function AdminPage() {
     <AdminDashboard
       initialProjects={projects}
       initialLinks={links}
+      initialExperiences={experiences}
       storageMode={storageMode}
     />
   );

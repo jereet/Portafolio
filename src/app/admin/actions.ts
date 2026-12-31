@@ -6,8 +6,10 @@ import {
   deleteProject,
   saveLink,
   deleteLink,
+  saveExperience,
+  deleteExperience,
 } from "@/lib/projects-service";
-import { Project, SocialLink } from "@/types";
+import { ExperienceItem, Project, SocialLink } from "@/types";
 import { isAdmin } from "@/lib/admin-auth";
 
 export async function adminSaveProject(
@@ -139,6 +141,69 @@ export async function adminDeleteLink(id: string) {
         error instanceof Error
           ? error.message
           : "No se pudo eliminar el enlace.",
+    };
+  }
+}
+
+export async function adminSaveExperience(
+  experienceData: Omit<ExperienceItem, "id"> & { id?: string }
+) {
+  if (!(await isAdmin())) {
+    return {
+      success: false,
+      error: "No autorizado. Iniciá sesión con tu cuenta de administrador.",
+    };
+  }
+
+  try {
+    const saved = await saveExperience(experienceData);
+    updateTag("experiences");
+    revalidatePath("/");
+    revalidatePath("/about");
+    revalidatePath("/admin");
+    return { success: true, experience: saved };
+  } catch (error) {
+    console.error("[adminSaveExperience] Error:", error);
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "No se pudo guardar la experiencia.",
+    };
+  }
+}
+
+export async function adminDeleteExperience(id: string) {
+  if (!(await isAdmin())) {
+    return {
+      success: false,
+      error: "No autorizado. Iniciá sesión con tu cuenta de administrador.",
+    };
+  }
+
+  try {
+    const ok = await deleteExperience(id);
+    if (!ok) {
+      return {
+        success: false,
+        error: "No se encontró la experiencia para eliminar.",
+      };
+    }
+
+    updateTag("experiences");
+    revalidatePath("/");
+    revalidatePath("/about");
+    revalidatePath("/admin");
+    return { success: true };
+  } catch (error) {
+    console.error("[adminDeleteExperience] Error:", error);
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "No se pudo eliminar la experiencia.",
     };
   }
 }

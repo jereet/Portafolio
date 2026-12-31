@@ -54,3 +54,17 @@ export interface TechCategory {
   description: string;
   items: TechItem[];
 }
+
+export interface ExperienceItem {
+  id: string;
+  role: string;
+  company: string;
+  location: string;
+  period: string;
+  type: string;
+  description: string;
+  achievements: string[];
+  technologies?: string[];
+  reference?: string;
+  order: number;
+}

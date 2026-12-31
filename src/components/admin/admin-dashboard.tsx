@@ -3,12 +3,14 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useClerk } from "@clerk/nextjs";
-import { Project, SocialLink, StorageMode } from "@/types";
+import { ExperienceItem, Project, SocialLink, StorageMode } from "@/types";
 import {
   adminSaveProject,
   adminDeleteProject,
   adminSaveLink,
   adminDeleteLink,
+  adminSaveExperience,
+  adminDeleteExperience,
 } from "@/app/admin/actions";
 import { ProjectImagesUploader } from "@/components/admin/project-images-uploader";
 import {
@@ -21,6 +23,10 @@ import {
   AlertTriangle,
   LogOut,
   FolderKanban,
+  Briefcase,
+  Building2,
+  Calendar,
+  MapPin,
   Save,
   X,
   Sparkles,
@@ -31,6 +37,7 @@ import {
 interface AdminDashboardProps {
   initialProjects: Project[];
   initialLinks: SocialLink[];
+  initialExperiences: ExperienceItem[];
   storageMode: StorageMode;
 }
 
@@ -44,14 +51,17 @@ function parseCommaList(input: string): string[] {
 export function AdminDashboard({
   initialProjects,
   initialLinks,
+  initialExperiences,
   storageMode,
 }: AdminDashboardProps) {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<"projects" | "links" | "docs">(
-    "projects"
-  );
+  const [activeTab, setActiveTab] = useState<
+    "projects" | "experience" | "links" | "docs"
+  >("projects");
   const [projects, setProjects] = useState<Project[]>(initialProjects);
   const [links, setLinks] = useState<SocialLink[]>(initialLinks);
+  const [experiences, setExperiences] =
+    useState<ExperienceItem[]>(initialExperiences);
 
   const [message, setMessage] = useState<{
     text: string;
@@ -84,6 +94,20 @@ export function AdminDashboard({
   const [isSavingLink, setIsSavingLink] = useState(false);
   const [linkModalError, setLinkModalError] = useState<string | null>(null);
   const [deletingLinkId, setDeletingLinkId] = useState<string | null>(null);
+
+  // Editing Experience Modal State
+  const [editingExperience, setEditingExperience] =
+    useState<Partial<ExperienceItem> | null>(null);
+  const [expAchievementsInput, setExpAchievementsInput] = useState("");
+  const [expTechnologiesInput, setExpTechnologiesInput] = useState("");
+  const [isExperienceModalOpen, setIsExperienceModalOpen] = useState(false);
+  const [isSavingExperience, setIsSavingExperience] = useState(false);
+  const [experienceModalError, setExperienceModalError] = useState<
+    string | null
+  >(null);
+  const [deletingExperienceId, setDeletingExperienceId] = useState<
+    string | null
+  >(null);
 
   const showToast = (text: string, type: "success" | "error") => {
     setMessage({ text, type });
@@ -347,6 +371,137 @@ export function AdminDashboard({
     }
   };
 
+  // Open Create Experience
+  const handleOpenCreateExperience = () => {
+    setExperienceModalError(null);
+    setEditingExperience({
+      role: "",
+      company: "",
+      location: "Bahía Blanca, Buenos Aires",
+      period: "",
+      type: "Laboral",
+      description: "",
+      achievements: [],
+      technologies: [],
+      reference: "",
+      order: 1,
+    });
+    setExpAchievementsInput("");
+    setExpTechnologiesInput("");
+    setIsExperienceModalOpen(true);
+  };
+
+  // Open Edit Experience
+  const handleOpenEditExperience = (exp: ExperienceItem) => {
+    setExperienceModalError(null);
+    setEditingExperience({ ...exp });
+    setExpAchievementsInput((exp.achievements ?? []).join("\n"));
+    setExpTechnologiesInput((exp.technologies ?? []).join(", "));
+    setIsExperienceModalOpen(true);
+  };
+
+  // Save Experience
+  const handleSaveExperienceSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (
+      !editingExperience ||
+      !editingExperience.role?.trim() ||
+      !editingExperience.company?.trim() ||
+      isSavingExperience
+    ) {
+      return;
+    }
+
+    setIsSavingExperience(true);
+    setExperienceModalError(null);
+
+    try {
+      const parsedAchievements = expAchievementsInput
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean);
+      const parsedTechnologies = parseCommaList(expTechnologiesInput);
+
+      const payload = {
+        ...editingExperience,
+        role: editingExperience.role.trim(),
+        company: editingExperience.company.trim(),
+        location: editingExperience.location?.trim() || "",
+        period: editingExperience.period?.trim() || "",
+        type: editingExperience.type?.trim() || "Laboral",
+        description: editingExperience.description?.trim() || "",
+        achievements: parsedAchievements,
+        technologies:
+          parsedTechnologies.length > 0 ? parsedTechnologies : undefined,
+        reference: editingExperience.reference?.trim() || undefined,
+        order:
+          typeof editingExperience.order === "number" &&
+          !Number.isNaN(editingExperience.order)
+            ? editingExperience.order
+            : experiences.length + 1,
+      };
+
+      const res = await adminSaveExperience(
+        payload as Omit<ExperienceItem, "id"> & { id?: string }
+      );
+      if (res.success && res.experience) {
+        setExperiences((prev) => {
+          const idx = prev.findIndex((item) => item.id === res.experience!.id);
+          const next =
+            idx >= 0
+              ? prev.map((item, i) => (i === idx ? res.experience! : item))
+              : [...prev, res.experience!];
+          return [...next].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+        });
+        setIsExperienceModalOpen(false);
+        showToast("¡Experiencia guardada exitosamente!", "success");
+        router.refresh();
+      } else {
+        const errText = res.error || "Error al guardar la experiencia.";
+        setExperienceModalError(errText);
+        showToast(errText, "error");
+      }
+    } catch (error) {
+      const errText =
+        error instanceof Error
+          ? error.message
+          : "Error inesperado al guardar la experiencia.";
+      setExperienceModalError(errText);
+      showToast(errText, "error");
+    } finally {
+      setIsSavingExperience(false);
+    }
+  };
+
+  // Delete Experience
+  const handleDeleteExperience = async (id: string, label: string) => {
+    if (deletingExperienceId) return;
+    if (!confirm(`¿Estás seguro de eliminar la experiencia "${label}"?`)) {
+      return;
+    }
+
+    setDeletingExperienceId(id);
+    try {
+      const res = await adminDeleteExperience(id);
+      if (res.success) {
+        setExperiences((prev) => prev.filter((item) => item.id !== id));
+        showToast("Experiencia eliminada correctamente.", "success");
+        router.refresh();
+      } else {
+        showToast(res.error || "No se pudo eliminar la experiencia.", "error");
+      }
+    } catch (error) {
+      showToast(
+        error instanceof Error
+          ? error.message
+          : "Error inesperado al eliminar la experiencia.",
+        "error"
+      );
+    } finally {
+      setDeletingExperienceId(null);
+    }
+  };
+
   const storageBadge =
     storageMode === "neon"
       ? {
@@ -383,7 +538,7 @@ export function AdminDashboard({
                 </span>
               </h1>
               <p className="text-xs text-zinc-400 font-mono">
-                Agrega, edita o reorganiza proyectos y enlaces en tiempo real.
+                Agrega, edita o reorganiza proyectos, experiencia laboral y enlaces en tiempo real.
               </p>
             </div>
           </div>
@@ -455,6 +610,16 @@ export function AdminDashboard({
               Proyectos ({projects.length})
             </button>
             <button
+              onClick={() => setActiveTab("experience")}
+              className={`px-4 py-2 rounded-xl text-xs font-semibold font-mono transition-all ${
+                activeTab === "experience"
+                  ? "bg-emerald-500 text-zinc-950 shadow-md shadow-emerald-500/20"
+                  : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900"
+              }`}
+            >
+              Experiencia ({experiences.length})
+            </button>
+            <button
               onClick={() => setActiveTab("links")}
               className={`px-4 py-2 rounded-xl text-xs font-semibold font-mono transition-all ${
                 activeTab === "links"
@@ -483,6 +648,16 @@ export function AdminDashboard({
             >
               <Plus className="h-4 w-4" />
               <span>Nuevo Proyecto</span>
+            </button>
+          )}
+
+          {activeTab === "experience" && (
+            <button
+              onClick={handleOpenCreateExperience}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold transition-all shadow-md shadow-emerald-500/20"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Nueva Experiencia</span>
             </button>
           )}
 
@@ -598,6 +773,122 @@ export function AdminDashboard({
           </div>
         )}
 
+        {/* Tab Content: Experience */}
+        {activeTab === "experience" && (
+          <div className="space-y-4">
+            {experiences.length === 0 ? (
+              <div className="p-10 rounded-2xl border border-zinc-800/80 bg-zinc-950/60 text-center space-y-2">
+                <p className="text-sm text-zinc-300 font-medium">
+                  No hay experiencias laborales cargadas todavía.
+                </p>
+                <p className="text-xs text-zinc-500">
+                  Hacé clic en &ldquo;Nueva Experiencia&rdquo; para agregar la primera.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4">
+                {experiences.map((exp) => {
+                  const isDeleting = deletingExperienceId === exp.id;
+                  return (
+                    <div
+                      key={exp.id}
+                      className="p-5 rounded-2xl border border-zinc-800/80 bg-zinc-950/60 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 hover:border-zinc-700 transition-all"
+                    >
+                      <div className="space-y-2 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-mono font-semibold px-2.5 py-0.5 rounded-full bg-emerald-950/40 border border-emerald-500/30 text-emerald-300">
+                            {exp.type}
+                          </span>
+                          <span className="text-xs font-mono text-zinc-500">
+                            Orden: #{exp.order}
+                          </span>
+                          {exp.period && (
+                            <span className="text-xs font-mono text-zinc-400 inline-flex items-center gap-1">
+                              <Calendar className="h-3 w-3 text-emerald-400" />
+                              {exp.period}
+                            </span>
+                          )}
+                          {exp.location && (
+                            <span className="text-xs font-mono text-zinc-500 inline-flex items-center gap-1">
+                              <MapPin className="h-3 w-3" />
+                              {exp.location}
+                            </span>
+                          )}
+                        </div>
+
+                        <div>
+                          <h3 className="text-lg font-bold text-white">
+                            {exp.role}
+                          </h3>
+                          <div className="text-xs font-medium text-emerald-400 flex items-center gap-1.5 mt-0.5">
+                            <Building2 className="h-3.5 w-3.5" />
+                            <span>{exp.company}</span>
+                          </div>
+                        </div>
+
+                        {exp.description && (
+                          <p className="text-xs text-zinc-400 line-clamp-2 max-w-3xl">
+                            {exp.description}
+                          </p>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          {exp.achievements?.length > 0 && (
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-900 text-zinc-300 border border-zinc-800">
+                              {exp.achievements.length} aportes
+                            </span>
+                          )}
+                          {(exp.technologies ?? []).map((tech) => (
+                            <span
+                              key={tech}
+                              className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-900 text-zinc-400 border border-zinc-800"
+                            >
+                              {tech}
+                            </span>
+                          ))}
+                          {exp.reference && (
+                            <span className="text-[10px] font-mono text-zinc-500 ml-1">
+                              Ref: {exp.reference}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0 self-end md:self-center">
+                        <button
+                          onClick={() => handleOpenEditExperience(exp)}
+                          disabled={isDeleting}
+                          className="p-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-white transition-colors disabled:opacity-50"
+                          title="Editar Experiencia"
+                        >
+                          <Edit3 className="h-4 w-4" />
+                        </button>
+                        <button
+                          onClick={() =>
+                            handleDeleteExperience(
+                              exp.id,
+                              `${exp.role} — ${exp.company}`
+                            )
+                          }
+                          disabled={isDeleting}
+                          className="p-2 rounded-xl bg-zinc-900 hover:bg-red-950/60 border border-zinc-800 hover:border-red-500/40 text-zinc-400 hover:text-red-300 transition-colors disabled:opacity-50"
+                          title="Eliminar Experiencia"
+                        >
+                          {isDeleting ? (
+                            <Loader2 className="h-4 w-4 animate-spin text-red-400" />
+                          ) : (
+                            <Trash2 className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Tab Content: Links */}
         {activeTab === "links" && (
           <div className="space-y-4">
@@ -685,7 +976,7 @@ export function AdminDashboard({
 
             <div className="space-y-4 text-xs sm:text-sm text-zinc-300 leading-relaxed">
               <p>
-                El portafolio usa <strong>Neon Serverless Postgres</strong> en producción (Vercel) y crea/carga automáticamente las tablas <code className="text-emerald-400">portfolio_projects</code>, <code className="text-emerald-400">portfolio_links</code> y <code className="text-emerald-400">portfolio_images</code> (para las capturas subidas).
+                El portafolio usa <strong>Neon Serverless Postgres</strong> en producción (Vercel) y crea/carga automáticamente las tablas <code className="text-emerald-400">portfolio_projects</code>, <code className="text-emerald-400">portfolio_experiences</code>, <code className="text-emerald-400">portfolio_links</code> y <code className="text-emerald-400">portfolio_images</code> (para las capturas subidas).
               </p>
               <ul className="list-disc pl-5 space-y-2 text-zinc-400">
                 <li>
@@ -1119,6 +1410,254 @@ export function AdminDashboard({
                       </>
                     ) : (
                       <span>Guardar</span>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* Modal Experience Form */}
+        {isExperienceModalOpen && editingExperience && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+            <div className="relative w-full max-w-2xl rounded-2xl border border-zinc-800 bg-zinc-950 p-6 sm:p-8 shadow-2xl space-y-6 my-8 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-zinc-800 pb-4">
+                <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                  <Briefcase className="h-5 w-5 text-emerald-400" />
+                  <span>
+                    {editingExperience.id
+                      ? "Editar Experiencia Laboral"
+                      : "Nueva Experiencia Laboral"}
+                  </span>
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setIsExperienceModalOpen(false)}
+                  disabled={isSavingExperience}
+                  className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-900 disabled:opacity-50"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {experienceModalError && (
+                <div className="p-3.5 rounded-xl bg-red-950/60 border border-red-500/50 text-red-200 text-xs flex items-start gap-2.5">
+                  <AlertCircle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
+                  <span>{experienceModalError}</span>
+                </div>
+              )}
+
+              <form
+                onSubmit={handleSaveExperienceSubmit}
+                className="space-y-4 text-xs"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <label className="font-mono text-zinc-300">
+                      Puesto / Rol *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editingExperience.role || ""}
+                      onChange={(e) =>
+                        setEditingExperience({
+                          ...editingExperience,
+                          role: e.target.value,
+                        })
+                      }
+                      placeholder="Ej: Desarrollador Fullstack"
+                      className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="font-mono text-zinc-300">
+                      Empresa / Organización *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editingExperience.company || ""}
+                      onChange={(e) =>
+                        setEditingExperience({
+                          ...editingExperience,
+                          company: e.target.value,
+                        })
+                      }
+                      placeholder="Ej: Bahía Blanca Plaza Shopping"
+                      className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="space-y-1">
+                    <label className="font-mono text-zinc-300">Tipo</label>
+                    <select
+                      value={editingExperience.type || "Laboral"}
+                      onChange={(e) =>
+                        setEditingExperience({
+                          ...editingExperience,
+                          type: e.target.value,
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
+                    >
+                      <option value="Laboral">Laboral</option>
+                      <option value="Pasantía Profesionalizante">
+                        Pasantía Profesionalizante
+                      </option>
+                      <option value="Freelance">Freelance</option>
+                      <option value="Proyecto Independiente">
+                        Proyecto Independiente
+                      </option>
+                      <option value="Docencia / Tutoría">
+                        Docencia / Tutoría
+                      </option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="font-mono text-zinc-300">Período *</label>
+                    <input
+                      type="text"
+                      required
+                      value={editingExperience.period || ""}
+                      onChange={(e) =>
+                        setEditingExperience({
+                          ...editingExperience,
+                          period: e.target.value,
+                        })
+                      }
+                      placeholder="Ej: Marzo 2026 - Presente"
+                      className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="font-mono text-zinc-300">
+                      Orden (1 = arriba)
+                    </label>
+                    <input
+                      type="number"
+                      value={editingExperience.order ?? 1}
+                      onChange={(e) =>
+                        setEditingExperience({
+                          ...editingExperience,
+                          order: Number(e.target.value),
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <label className="font-mono text-zinc-300">Ubicación</label>
+                    <input
+                      type="text"
+                      value={editingExperience.location || ""}
+                      onChange={(e) =>
+                        setEditingExperience({
+                          ...editingExperience,
+                          location: e.target.value,
+                        })
+                      }
+                      placeholder="Ej: Bahía Blanca, Buenos Aires"
+                      className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="font-mono text-zinc-300">
+                      Referencia (Opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={editingExperience.reference || ""}
+                      onChange={(e) =>
+                        setEditingExperience({
+                          ...editingExperience,
+                          reference: e.target.value,
+                        })
+                      }
+                      placeholder="Ej: Nombre Apellido — Teléfono"
+                      className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="font-mono text-zinc-300">
+                    Descripción general
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={editingExperience.description || ""}
+                    onChange={(e) =>
+                      setEditingExperience({
+                        ...editingExperience,
+                        description: e.target.value,
+                      })
+                    }
+                    placeholder="Resumen breve del puesto y el contexto de trabajo..."
+                    className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500 resize-none"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="font-mono text-zinc-300">
+                    Responsabilidades y Aportes (uno por línea)
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={expAchievementsInput}
+                    onChange={(e) => setExpAchievementsInput(e.target.value)}
+                    placeholder={"Desarrollo de interfaces responsive.\nIntegración con APIs REST y PostgreSQL."}
+                    className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500 resize-none"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="font-mono text-zinc-300">
+                    Tecnologías (Opcional, separadas por coma)
+                  </label>
+                  <input
+                    type="text"
+                    value={expTechnologiesInput}
+                    onChange={(e) => setExpTechnologiesInput(e.target.value)}
+                    placeholder="TypeScript, Next.js, PostgreSQL, Tailwind CSS"
+                    className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-3 pt-4 border-t border-zinc-800">
+                  <button
+                    type="button"
+                    onClick={() => setIsExperienceModalOpen(false)}
+                    disabled={isSavingExperience}
+                    className="px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-300 font-medium disabled:opacity-50"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingExperience}
+                    className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold shadow-md shadow-emerald-500/20 disabled:opacity-60"
+                  >
+                    {isSavingExperience ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Guardando...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Save className="h-4 w-4" />
+                        <span>Guardar Experiencia</span>
+                      </>
                     )}
                   </button>
                 </div>

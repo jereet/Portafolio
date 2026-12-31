@@ -4,10 +4,17 @@ import path from "path";
 import { cacheLife, cacheTag } from "next/cache";
 import type { NeonQueryFunction } from "@neondatabase/serverless";
 import bundledSeedData from "@/data/projects-data.json";
+import { experiences as defaultExperiences } from "@/data/experience";
 import { getDatabaseUrl, getSql, getStorageMode } from "@/lib/db";
 import { cleanupOrphanedImages } from "@/lib/images-service";
 import { DEFAULT_CV_URL, LEGACY_LOCAL_CV_PATH } from "@/lib/cv";
-import { Project, ProjectChallenge, ProjectStat, SocialLink } from "@/types";
+import {
+  ExperienceItem,
+  Project,
+  ProjectChallenge,
+  ProjectStat,
+  SocialLink,
+} from "@/types";
 
 export { getStorageMode, type StorageMode } from "@/lib/db";
 
@@ -16,6 +23,7 @@ const DATA_PATH = path.join(process.cwd(), "src", "data", "projects-data.json");
 interface DataStore {
   projects: Project[];
   links: SocialLink[];
+  experiences?: ExperienceItem[];
 }
 
 function getBundledSeedData(): DataStore {
@@ -23,6 +31,9 @@ function getBundledSeedData(): DataStore {
   return {
     projects: Array.isArray(raw.projects) ? raw.projects : [],
     links: Array.isArray(raw.links) ? raw.links : [],
+    experiences: Array.isArray(raw.experiences)
+      ? raw.experiences
+      : defaultExperiences,
   };
 }
 
@@ -119,6 +130,60 @@ function mapRowToLink(row: Record<string, unknown>): SocialLink {
     icon: (String(row.icon ?? "globe") as SocialLink["icon"]),
     highlight: Boolean(row.highlight),
   };
+}
+
+function mapRowToExperience(row: Record<string, unknown>): ExperienceItem {
+  const technologies = parseArray<string>(row.technologies);
+  return {
+    id: String(row.id),
+    role: String(row.role),
+    company: String(row.company),
+    location: String(row.location ?? ""),
+    period: String(row.period ?? ""),
+    type: String(row.type ?? "Laboral"),
+    description: String(row.description ?? ""),
+    achievements: parseArray<string>(row.achievements),
+    technologies: technologies.length > 0 ? technologies : undefined,
+    reference: row.reference ? String(row.reference) : undefined,
+    order: Number(row.sort_order ?? 0),
+  };
+}
+
+async function upsertExperienceRow(
+  sql: NeonQueryFunction<false, false>,
+  exp: ExperienceItem
+): Promise<void> {
+  await sql`
+    INSERT INTO portfolio_experiences (
+      id, role, company, location, period, type,
+      description, achievements, technologies, reference, sort_order, updated_at
+    ) VALUES (
+      ${exp.id},
+      ${exp.role},
+      ${exp.company},
+      ${exp.location ?? ""},
+      ${exp.period ?? ""},
+      ${exp.type ?? "Laboral"},
+      ${exp.description ?? ""},
+      ${JSON.stringify(exp.achievements ?? [])}::jsonb,
+      ${JSON.stringify(exp.technologies ?? [])}::jsonb,
+      ${exp.reference ?? null},
+      ${Number(exp.order ?? 0)},
+      NOW()
+    )
+    ON CONFLICT (id) DO UPDATE SET
+      role = EXCLUDED.role,
+      company = EXCLUDED.company,
+      location = EXCLUDED.location,
+      period = EXCLUDED.period,
+      type = EXCLUDED.type,
+      description = EXCLUDED.description,
+      achievements = EXCLUDED.achievements,
+      technologies = EXCLUDED.technologies,
+      reference = EXCLUDED.reference,
+      sort_order = EXCLUDED.sort_order,
+      updated_at = NOW()
+  `;
 }
 
 async function upsertProjectRow(
@@ -261,6 +326,24 @@ async function ensureDatabaseReady(): Promise<void> {
         )
       `;
 
+      await sql`
+        CREATE TABLE IF NOT EXISTS portfolio_experiences (
+          id TEXT PRIMARY KEY,
+          role TEXT NOT NULL,
+          company TEXT NOT NULL,
+          location TEXT NOT NULL DEFAULT '',
+          period TEXT NOT NULL DEFAULT '',
+          type TEXT NOT NULL DEFAULT 'Laboral',
+          description TEXT NOT NULL DEFAULT '',
+          achievements JSONB NOT NULL DEFAULT '[]'::jsonb,
+          technologies JSONB NOT NULL DEFAULT '[]'::jsonb,
+          reference TEXT,
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `;
+
       const metaRows = await sql`
         SELECT value FROM portfolio_meta WHERE key = 'seeded_v1' LIMIT 1
       `;
@@ -289,6 +372,31 @@ async function ensureDatabaseReady(): Promise<void> {
         await sql`
           INSERT INTO portfolio_meta (key, value)
           VALUES ('seeded_v1', 'true')
+          ON CONFLICT (key) DO NOTHING
+        `;
+      }
+
+      const expMetaRows = await sql`
+        SELECT value FROM portfolio_meta WHERE key = 'seeded_experiences_v1' LIMIT 1
+      `;
+
+      if (expMetaRows.length === 0) {
+        const expCountRows = await sql`
+          SELECT COUNT(*)::int AS count FROM portfolio_experiences
+        `;
+
+        if (Number(expCountRows[0]?.count ?? 0) === 0) {
+          for (let index = 0; index < defaultExperiences.length; index++) {
+            await upsertExperienceRow(sql, {
+              ...defaultExperiences[index],
+              order: defaultExperiences[index].order ?? index + 1,
+            });
+          }
+        }
+
+        await sql`
+          INSERT INTO portfolio_meta (key, value)
+          VALUES ('seeded_experiences_v1', 'true')
           ON CONFLICT (key) DO NOTHING
         `;
       }
@@ -336,6 +444,31 @@ export async function getAllLinksFresh(): Promise<SocialLink[]> {
 
   const data = readLocalJson();
   return data.links || [];
+}
+
+export async function getAllExperiencesFresh(): Promise<ExperienceItem[]> {
+  if (getDatabaseUrl()) {
+    await ensureDatabaseReady();
+    const sql = getSql();
+    const rows = await sql`
+      SELECT * FROM portfolio_experiences
+      ORDER BY sort_order ASC, created_at ASC
+    `;
+    return rows.map((row) => mapRowToExperience(row as Record<string, unknown>));
+  }
+
+  const data = readLocalJson();
+  const list = Array.isArray(data.experiences)
+    ? data.experiences
+    : defaultExperiences;
+  return [...list].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+}
+
+export async function getAllExperiences(): Promise<ExperienceItem[]> {
+  "use cache";
+  cacheLife("hours");
+  cacheTag("experiences");
+  return getAllExperiencesFresh();
 }
 
 export async function getAllProjects(): Promise<Project[]> {
@@ -611,6 +744,123 @@ export async function deleteLink(id: string): Promise<boolean> {
   const initialLength = data.links.length;
   data.links = data.links.filter((l) => l.id !== id);
   if (data.links.length !== initialLength) {
+    writeLocalJson(data);
+    return true;
+  }
+  return false;
+}
+
+export async function saveExperience(
+  experience: Omit<ExperienceItem, "id"> & { id?: string }
+): Promise<ExperienceItem> {
+  const mode = getStorageMode();
+  if (mode === "readonly-fallback") {
+    throw new Error(
+      "No hay base de datos configurada en Vercel. Agregá Neon Postgres desde Vercel Marketplace (variable PORTAFOLIO_DATABASE_URL / DATABASE_URL) y redesplegá para guardar experiencias."
+    );
+  }
+
+  const id = experience.id?.trim() || `exp-${Date.now()}`;
+  const normalizedTechnologies =
+    Array.isArray(experience.technologies) && experience.technologies.length > 0
+      ? experience.technologies.map((t) => t.trim()).filter(Boolean)
+      : undefined;
+  const normalizedAchievements = Array.isArray(experience.achievements)
+    ? experience.achievements.map((a) => a.trim()).filter(Boolean)
+    : [];
+  const normalizedReference = experience.reference?.trim() || undefined;
+
+  if (mode === "neon") {
+    await ensureDatabaseReady();
+    const sql = getSql();
+
+    let order = experience.order;
+    if (typeof order !== "number" || Number.isNaN(order)) {
+      const maxRows = await sql`
+        SELECT COALESCE(MAX(sort_order), 0)::int AS max_order FROM portfolio_experiences
+      `;
+      order = Number(maxRows[0]?.max_order ?? 0) + 1;
+    }
+
+    const fullExperience: ExperienceItem = {
+      id,
+      role: experience.role.trim(),
+      company: experience.company.trim(),
+      location: experience.location?.trim() ?? "",
+      period: experience.period?.trim() ?? "",
+      type: experience.type?.trim() || "Laboral",
+      description: experience.description?.trim() ?? "",
+      achievements: normalizedAchievements,
+      technologies: normalizedTechnologies,
+      reference: normalizedReference,
+      order,
+    };
+
+    await upsertExperienceRow(sql, fullExperience);
+    return fullExperience;
+  }
+
+  // Local JSON fallback
+  const data = readLocalJson();
+  const list = Array.isArray(data.experiences)
+    ? [...data.experiences]
+    : [...defaultExperiences];
+
+  const fullExperience: ExperienceItem = {
+    id,
+    role: experience.role.trim(),
+    company: experience.company.trim(),
+    location: experience.location?.trim() ?? "",
+    period: experience.period?.trim() ?? "",
+    type: experience.type?.trim() || "Laboral",
+    description: experience.description?.trim() ?? "",
+    achievements: normalizedAchievements,
+    technologies: normalizedTechnologies,
+    reference: normalizedReference,
+    order:
+      typeof experience.order === "number" && !Number.isNaN(experience.order)
+        ? experience.order
+        : list.length + 1,
+  };
+
+  const existingIndex = list.findIndex((item) => item.id === id);
+  if (existingIndex >= 0) {
+    list[existingIndex] = fullExperience;
+  } else {
+    list.push(fullExperience);
+  }
+
+  data.experiences = list;
+  writeLocalJson(data);
+  return fullExperience;
+}
+
+export async function deleteExperience(id: string): Promise<boolean> {
+  const mode = getStorageMode();
+  if (mode === "readonly-fallback") {
+    throw new Error(
+      "No hay base de datos configurada en Vercel. Agregá Neon Postgres desde Vercel Marketplace y redesplegá para eliminar experiencias."
+    );
+  }
+
+  if (mode === "neon") {
+    await ensureDatabaseReady();
+    const sql = getSql();
+    const rows = await sql`
+      DELETE FROM portfolio_experiences
+      WHERE id = ${id}
+      RETURNING id
+    `;
+    return rows.length > 0;
+  }
+
+  const data = readLocalJson();
+  const list = Array.isArray(data.experiences)
+    ? [...data.experiences]
+    : [...defaultExperiences];
+  const initialLength = list.length;
+  data.experiences = list.filter((item) => item.id !== id);
+  if (data.experiences.length !== initialLength) {
     writeLocalJson(data);
     return true;
   }
