@@ -80,6 +80,17 @@ function slugify(value: string): string {
     .replace(/(^-|-$)+/g, "");
 }
 
+function normalizeOrder(order: unknown, fallback: number): number {
+  if (order === undefined || order === null || order === "") {
+    return Math.max(1, Math.floor(fallback));
+  }
+  const num = Number(order);
+  if (!Number.isFinite(num)) {
+    return Math.max(1, Math.floor(fallback));
+  }
+  return Math.max(1, Math.floor(num));
+}
+
 function parseArray<T>(value: unknown): T[] {
   if (Array.isArray(value)) return value as T[];
   if (typeof value === "string") {
@@ -559,13 +570,14 @@ export async function saveProject(
         ? `${baseSlug}-${Date.now().toString(36).slice(-4)}`
         : baseSlug;
 
-    let order = project.order;
-    if (typeof order !== "number" || Number.isNaN(order)) {
+    let fallbackOrder = 1;
+    if (project.order === undefined || project.order === null || Number.isNaN(project.order)) {
       const countRows = await sql`
         SELECT COALESCE(MAX(sort_order), 0)::int AS max_order FROM portfolio_projects
       `;
-      order = Number(countRows[0]?.max_order ?? 0) + 1;
+      fallbackOrder = Number(countRows[0]?.max_order ?? 0) + 1;
     }
+    const order = normalizeOrder(project.order, fallbackOrder);
 
     const fullProject: Project = {
       ...project,
@@ -615,7 +627,7 @@ export async function saveProject(
     liveUrl: normalizedLiveUrl,
     images: normalizedImages,
     image: project.image || normalizedImages?.[0] || "/projects/default.webp",
-    order: project.order ?? data.projects.length + 1,
+    order: normalizeOrder(project.order, data.projects.length + 1),
   };
 
   const existingIndex = data.projects.findIndex(
@@ -774,13 +786,18 @@ export async function saveExperience(
     await ensureDatabaseReady();
     const sql = getSql();
 
-    let order = experience.order;
-    if (typeof order !== "number" || Number.isNaN(order)) {
+    let fallbackOrder = 1;
+    if (
+      experience.order === undefined ||
+      experience.order === null ||
+      Number.isNaN(experience.order)
+    ) {
       const maxRows = await sql`
         SELECT COALESCE(MAX(sort_order), 0)::int AS max_order FROM portfolio_experiences
       `;
-      order = Number(maxRows[0]?.max_order ?? 0) + 1;
+      fallbackOrder = Number(maxRows[0]?.max_order ?? 0) + 1;
     }
+    const order = normalizeOrder(experience.order, fallbackOrder);
 
     const fullExperience: ExperienceItem = {
       id,
@@ -817,10 +834,7 @@ export async function saveExperience(
     achievements: normalizedAchievements,
     technologies: normalizedTechnologies,
     reference: normalizedReference,
-    order:
-      typeof experience.order === "number" && !Number.isNaN(experience.order)
-        ? experience.order
-        : list.length + 1,
+    order: normalizeOrder(experience.order, list.length + 1),
   };
 
   const existingIndex = list.findIndex((item) => item.id === id);

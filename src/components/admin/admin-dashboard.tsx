@@ -209,6 +209,10 @@ export function AdminDashboard({
       const payload = {
         ...editingProject,
         title: editingProject.title.trim(),
+        order: Math.max(
+          1,
+          Math.floor(Number(editingProject.order) || projects.length + 1)
+        ),
         tags: parseCommaList(tagsInput),
         technologies: parseCommaList(technologiesInput),
         images: cleanedImages.length > 0 ? cleanedImages : undefined,
@@ -434,11 +438,10 @@ export function AdminDashboard({
         technologies:
           parsedTechnologies.length > 0 ? parsedTechnologies : undefined,
         reference: editingExperience.reference?.trim() || undefined,
-        order:
-          typeof editingExperience.order === "number" &&
-          !Number.isNaN(editingExperience.order)
-            ? editingExperience.order
-            : experiences.length + 1,
+        order: Math.max(
+          1,
+          Math.floor(Number(editingExperience.order) || experiences.length + 1)
+        ),
       };
 
       const res = await adminSaveExperience(
@@ -1114,13 +1117,30 @@ export function AdminDashboard({
                     </label>
                     <input
                       type="number"
-                      value={editingProject.order ?? 1}
-                      onChange={(e) =>
+                      min={1}
+                      step={1}
+                      required
+                      value={editingProject.order ?? ""}
+                      onKeyDown={(e) => {
+                        if (["-", "+", "e", "E", ".", ","].includes(e.key)) {
+                          e.preventDefault();
+                        }
+                      }}
+                      onChange={(e) => {
+                        const raw = e.target.value;
                         setEditingProject({
                           ...editingProject,
-                          order: Number(e.target.value),
-                        })
-                      }
+                          order:
+                            raw === ""
+                              ? undefined
+                              : Math.max(1, Math.floor(Number(raw)) || 1),
+                        });
+                      }}
+                      onBlur={() => {
+                        if (!editingProject.order || editingProject.order < 1) {
+                          setEditingProject({ ...editingProject, order: 1 });
+                        }
+                      }}
                       className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
                     />
                   </div>
@@ -1542,13 +1562,36 @@ export function AdminDashboard({
                     </label>
                     <input
                       type="number"
-                      value={editingExperience.order ?? 1}
-                      onChange={(e) =>
+                      min={1}
+                      step={1}
+                      required
+                      value={editingExperience.order ?? ""}
+                      onKeyDown={(e) => {
+                        if (["-", "+", "e", "E", ".", ","].includes(e.key)) {
+                          e.preventDefault();
+                        }
+                      }}
+                      onChange={(e) => {
+                        const raw = e.target.value;
                         setEditingExperience({
                           ...editingExperience,
-                          order: Number(e.target.value),
-                        })
-                      }
+                          order:
+                            raw === ""
+                              ? undefined
+                              : Math.max(1, Math.floor(Number(raw)) || 1),
+                        });
+                      }}
+                      onBlur={() => {
+                        if (
+                          !editingExperience.order ||
+                          editingExperience.order < 1
+                        ) {
+                          setEditingExperience({
+                            ...editingExperience,
+                            order: 1,
+                          });
+                        }
+                      }}
                       className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
                     />
                   </div>
