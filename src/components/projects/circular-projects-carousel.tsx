@@ -249,12 +249,13 @@ export function CircularProjectsCarousel({
 
     return (
       <div
-        className={`relative rounded-3xl border-2 bg-[#0c0f17] p-5 sm:p-8 space-y-5 transition-colors duration-300 ${
+        className={`relative flex h-full flex-col justify-between rounded-3xl border-2 bg-[#0c0f17] p-5 sm:p-8 transition-colors duration-300 ${
           isActive
             ? "border-emerald-500/50 shadow-2xl shadow-emerald-950/40"
             : "border-emerald-500/20"
         } ${isActive ? "" : "pointer-events-none"}`}
       >
+        <div className="space-y-5">
         {/* Top Screenshot with Dots */}
         <div className="relative w-full aspect-[16/10] bg-zinc-950 rounded-2xl overflow-hidden border border-zinc-800/80 group/mockup flex flex-col justify-between p-4">
           {/* Project Visual Canvas / Representation */}
@@ -480,9 +481,10 @@ export function CircularProjectsCarousel({
             </span>
           ))}
         </div>
+        </div>
 
         {/* Bottom Actions: Ver Demo & Código */}
-        <div className="pt-4 border-t border-zinc-800/80 flex items-center justify-between text-xs sm:text-sm font-medium">
+        <div className="mt-5 pt-4 border-t border-zinc-800/80 flex items-center justify-between text-xs sm:text-sm font-medium">
           <div className="flex items-center gap-4">
             {project.liveUrl && (
               <a
@@ -595,10 +597,54 @@ export function CircularProjectsCarousel({
             perspective: 2000,
             transformStyle: "preserve-3d",
           }}
-          className={`relative grid w-full justify-center place-items-center select-none ${
+          className={`relative grid w-full justify-center items-stretch justify-items-center select-none ${
             isDragging ? "cursor-grabbing" : "cursor-grab"
           }`}
         >
+          {/* Invisible CSS Grid sizers so every card matches the tallest project's height */}
+          {projects.map((project) => (
+            <div
+              key={`sizer-${project.id}`}
+              aria-hidden="true"
+              className="invisible pointer-events-none col-start-1 row-start-1 w-[min(90vw,560px)] flex flex-col justify-between rounded-3xl border-2 border-transparent p-5 sm:p-8"
+            >
+              <div className="space-y-5">
+                <div className="w-full aspect-[16/10] rounded-2xl border border-transparent p-4" />
+                <div className="flex items-start justify-between gap-4 pt-2">
+                  <div>
+                    <div className="inline-flex items-center gap-2">
+                      <span className="text-2xl sm:text-3xl font-bold">
+                        {project.title}
+                      </span>
+                      <span className="h-5 w-5 shrink-0" />
+                    </div>
+                    <div className="text-xs font-mono mt-1">
+                      {project.subtitle} • {project.timeline}
+                    </div>
+                  </div>
+                  <span className="shrink-0 px-3 py-1 rounded-full border border-transparent text-xs font-mono">
+                    {project.category}
+                  </span>
+                </div>
+                <p className="text-sm leading-relaxed">{project.description}</p>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {project.tags.map((tag) => (
+                    <span
+                      key={tag}
+                      className="px-3 py-1 rounded-full border border-transparent text-xs font-mono"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <div className="mt-5 pt-4 border-t border-transparent flex items-center justify-between text-xs sm:text-sm font-medium">
+                <span>Ver Demo</span>
+                <span className="text-xs font-mono">Detalle técnico</span>
+              </div>
+            </div>
+          ))}
+
           {offsets.map((offset) => {
             const project =
               projects[((currentIndex + offset) % total + total) % total];
@@ -682,7 +728,7 @@ function CarouselSlide({
       aria-hidden={isActive ? undefined : true}
       onClick={isActive ? undefined : onSelect}
       style={{ x: offset * step, opacity, rotateY, zIndex }}
-      className="col-start-1 row-start-1 w-[min(90vw,560px)] justify-self-center self-center will-change-transform"
+      className="col-start-1 row-start-1 h-full w-[min(90vw,560px)] justify-self-center self-stretch will-change-transform"
     >
       {children}
     </motion.div>
