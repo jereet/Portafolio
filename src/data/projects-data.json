@@ -252,8 +252,8 @@
     },
     {
       "id": "link-cv",
-      "name": "Descargar CV",
-      "url": "/cv/CV_Jeremias_FullStack.pdf",
+      "name": "Ver / Descargar CV",
+      "url": "https://drive.google.com/file/d/1y2whtFDhxuHHdwMsR5FFuM7qrWSlaL7Y/view?usp=sharing",
       "icon": "file-text",
       "highlight": false
     }

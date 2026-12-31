@@ -19,6 +19,7 @@ import {
 import { useState } from "react";
 import { SocialLink } from "@/types";
 import { GithubIcon, LinkedinIcon } from "@/components/ui/icons";
+import { resolveCvUrl } from "@/lib/cv";
 
 interface HeroProps {
   links: SocialLink[];
@@ -26,6 +27,7 @@ interface HeroProps {
 
 export function Hero({ links }: HeroProps) {
   const [copied, setCopied] = useState(false);
+  const cvUrl = resolveCvUrl(links);
 
   const copyEmail = () => {
     navigator.clipboard.writeText("jereet31@gmail.com");
@@ -131,7 +133,7 @@ export function Hero({ links }: HeroProps) {
                   <LinkedinIcon className="h-4 w-4" />
                 </a>
                 <a
-                  href="/cv/CV_Jeremias_FullStack.pdf"
+                  href={cvUrl}
                   target="_blank"
                   rel="noreferrer"
                   className="flex items-center gap-2 px-3 h-9 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-300 hover:text-white hover:border-zinc-700 transition-colors text-xs"

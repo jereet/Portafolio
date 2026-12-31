@@ -14,12 +14,14 @@ import {
 } from "lucide-react";
 import { GithubIcon, LinkedinIcon } from "@/components/ui/icons";
 import { SocialLink } from "@/types";
+import { resolveCvUrl } from "@/lib/cv";
 
 interface ContactSectionProps {
   links?: SocialLink[];
 }
 
 export function ContactSection({ links }: ContactSectionProps) {
+  const cvUrl = resolveCvUrl(links);
   const [formData, setFormData] = useState({
     name: "",
     email: "",
@@ -166,14 +168,14 @@ export function ContactSection({ links }: ContactSectionProps) {
                 </a>
 
                 <a
-                  href="/cv/CV_Jeremias_FullStack.pdf"
+                  href={cvUrl}
                   target="_blank"
                   rel="noreferrer"
                   className="flex items-center justify-between p-3 rounded-xl bg-emerald-950/20 border border-emerald-500/30 text-emerald-300 hover:bg-emerald-950/30 transition-all text-xs font-medium"
                 >
                   <div className="flex items-center gap-2.5">
                     <FileText className="h-4 w-4 text-emerald-400" />
-                    <span>Descargar Curriculum Vitae</span>
+                    <span>Ver / Descargar Curriculum Vitae</span>
                   </div>
                   <span className="font-mono text-[11px] bg-emerald-500/20 px-2 py-0.5 rounded">PDF</span>
                 </a>

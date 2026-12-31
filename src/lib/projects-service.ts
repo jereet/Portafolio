@@ -6,6 +6,7 @@ import type { NeonQueryFunction } from "@neondatabase/serverless";
 import bundledSeedData from "@/data/projects-data.json";
 import { getDatabaseUrl, getSql, getStorageMode } from "@/lib/db";
 import { cleanupOrphanedImages } from "@/lib/images-service";
+import { DEFAULT_CV_URL, LEGACY_LOCAL_CV_PATH } from "@/lib/cv";
 import { Project, ProjectChallenge, ProjectStat, SocialLink } from "@/types";
 
 export { getStorageMode, type StorageMode } from "@/lib/db";
@@ -291,6 +292,13 @@ async function ensureDatabaseReady(): Promise<void> {
           ON CONFLICT (key) DO NOTHING
         `;
       }
+
+      // Migrate legacy local CV path to the Google Drive link (never overwrites custom URLs)
+      await sql`
+        UPDATE portfolio_links
+        SET url = ${DEFAULT_CV_URL}, updated_at = NOW()
+        WHERE id = 'link-cv' AND url = ${LEGACY_LOCAL_CV_PATH}
+      `;
     })().catch((error) => {
       initPromise = null;
       throw error;

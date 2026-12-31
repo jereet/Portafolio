@@ -20,13 +20,18 @@ import {
 } from "lucide-react";
 import { experiences } from "@/data/experience";
 import { additionalEducation } from "@/data/tech-stack";
+import { getAllLinks } from "@/lib/projects-service";
+import { resolveCvUrl } from "@/lib/cv";
 
 export const metadata: Metadata = {
   title: "Sobre Mí — Jeremías Toranzo | Perfil Profesional",
   description: "Estudiante avanzado de Licenciatura en Ciencias de la Computación (UNS) y Técnico en Informática.",
 };
 
-export default function AboutPage() {
+export default async function AboutPage() {
+  const links = await getAllLinks();
+  const cvUrl = resolveCvUrl(links);
+
   return (
     <div className="min-h-screen pt-32 pb-24">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-16">
@@ -209,13 +214,13 @@ export default function AboutPage() {
 
               <div className="pt-4 border-t border-zinc-800/80 flex flex-col gap-2">
                 <a
-                  href="/cv/CV_Jeremias_FullStack.pdf"
+                  href={cvUrl}
                   target="_blank"
                   rel="noreferrer"
                   className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs font-semibold transition-all"
                 >
                   <FileText className="h-3.5 w-3.5 text-emerald-400" />
-                  <span>Descargar CV Completo</span>
+                  <span>Ver / Descargar CV Completo</span>
                 </a>
 
                 <Link
